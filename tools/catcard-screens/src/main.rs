@@ -12,7 +12,7 @@ use catcard_ui::{
     helpstrip::{self, Strip},
     q1::{self, BAR_H, CANCEL, CONFIRM, FONTS},
     scroll::{self, Line, ScrollView, Size},
-    st7789::{GREYS, HEIGHT, SLATE, WIDTH},
+    st7789::{GREYS, HEIGHT, WIDTH},
     statusbar::{self, Charge, Power, Status},
     text::{centred, draw_text},
     widgets::{self, Layout},
@@ -31,22 +31,22 @@ struct Preview {
 const SCREENS: &[Preview] = &[
     Preview {
         name: "login",
-        palette: art::PALETTE,
+        palette: catcard_ui::theme::PAGE,
         paint: login,
     },
     Preview {
         name: "home",
-        palette: art::PALETTE,
+        palette: catcard_ui::theme::PAGE,
         paint: home,
     },
     Preview {
         name: "settings",
-        palette: SLATE,
+        palette: catcard_ui::theme::LIST,
         paint: settings,
     },
     Preview {
         name: "approval",
-        palette: art::PALETTE,
+        palette: catcard_ui::theme::PAGE,
         paint: approval,
     },
     Preview {
@@ -210,6 +210,7 @@ fn address(c: &mut Surface<'_>) {
         grid.width(),
         |x, y| grid.get(x, y),
         SAMPLE,
+        "",
     )
     .unwrap();
 }
