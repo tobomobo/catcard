@@ -196,9 +196,11 @@ are unsigned by design. Repeat an interrupted unsigned export before using it.
 
 ## Preview the Q1 screens
 
-From the workspace root, run `cargo screens --locked` to write seven 320×240
-PNGs under `out/screens/`. Use `cargo screens --locked -- /tmp/q1` to choose
+From the workspace root, run `cargo screens --locked` to write 320×240 PNGs and an
+HTML index under `out/screens/`. Use `cargo screens --locked -- /tmp/q1` to choose
 another directory. Running the command again replaces the named previews.
+Use `cargo screens --locked -- --list` to list scenes or
+`cargo screens --locked -- --filter tx --scale 2` for enlarged transaction previews.
 
 The previews cover PIN entry, the home grid, Settings, a sign-in question,
 an address QR and both ends of a scrolling transaction review. They use

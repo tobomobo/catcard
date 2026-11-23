@@ -27,7 +27,13 @@ PSBT, secp256k1, DfuSe/UM0391, USB), and permissively licensed crates.
 cargo t --locked # Rust host tests, excluding catcard-fw and catcard-kernel
 make test lint   # Rust and Python tests, formatting, project checks and Clippy
 cargo fw-mk3     # bench ELF, also fw-mk4 / fw-mk5 / fw-q1
+cargo screens --locked # Q1 PNGs and index.html. Use -- --list or -- --filter pin --scale 2
 ```
+
+Working on how a screen looks: run `cargo screens`, look at the PNG, change, repeat. The
+scenes in `tools/catcard-screens/src/scenes.rs` re-assemble each screen from `catcard-ui`
+the way `catcard-fw` does; if you change a screen's composition in the firmware, change
+its scene too.
 
 `catcard-fw` needs `--target thumbv7em-none-eabihf` and exactly one board feature; the
 aliases in `.cargo/config.toml` handle both.
@@ -103,6 +109,7 @@ When changing it:
 | the binary, boot path | `crates/catcard-fw/src/boot.rs` |
 | linker script generation | `crates/catcard-fw/build.rs` |
 | sign / verify / package | `tools/catcard-image` |
+| Q1 screens to PNG, on the host | `tools/catcard-screens` |
 
 ## Current state
 
