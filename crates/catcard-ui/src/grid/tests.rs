@@ -330,6 +330,29 @@ fn the_cursor_walks_the_strip_the_way_the_eye_does() {
     assert_eq!(step(0, 0, Dir::Right), 0);
 }
 
+/// Advancing one column advances the dot, even when the last column
+/// contains just one item.
+#[test]
+fn the_dots_track_each_reachable_window() {
+    for len in [7, 8, 9, 10, 11, 12, 13] {
+        let last = window(len - 1, len, 0);
+        assert_eq!(pages(len), last + 1);
+        let mut previous = None;
+        for off in 0..=last {
+            let mut c = Gray320x240::new();
+            render_page(&mut c, &FONT, &peep7x14::FONT, &[], CELLS, off, len);
+            let active: Vec<_> = (0..W)
+                .filter(|&x| (H - DOTS_H..H).any(|y| c.get(x, y) == crate::theme::FOCUS))
+                .collect();
+            assert_eq!(active.len(), 3);
+            if let Some(x) = previous {
+                assert!(active[0] > x);
+            }
+            previous = Some(active[0]);
+        }
+    }
+}
+
 /// The strip is columns, and a cell's place in it never moves.
 #[test]
 fn the_strip_is_as_long_as_the_menu() {
@@ -383,7 +406,7 @@ fn the_window_moves_only_as_far_as_it_must() {
     assert_eq!(window(0, 4, 3), 0);
 }
 
-/// The edge hints -- band and chevron, on both sides -- draw nothing outside the `EDGE`
+/// The edge chevrons draw nothing outside the `EDGE`
 /// columns at each side, so holding those columns still during a slide holds all of
 /// them still. And the page dots draw nothing above `dots_rows`.
 #[test]
@@ -398,6 +421,7 @@ fn the_hints_stay_inside_the_edges_and_the_dots_inside_their_rows() {
         for x in 0..w {
             if c.get(x, y) != 0 {
                 drawn += 1;
+                assert!(y >= h - DOTS_H, "hint overlaps a grid cell");
                 assert!(
                     x < EDGE || x >= w - EDGE,
                     "a hint pixel at {x},{y}, outside the {EDGE} edge columns"

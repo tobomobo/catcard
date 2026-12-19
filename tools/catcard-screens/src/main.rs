@@ -1,4 +1,4 @@
-//! Render CatCard's Q1 screens to PNG, on the host, with no device and no emulator.
+//! Render CatCard's Q1 and Mk screens to PNG, on the host, with no device and no emulator.
 //!
 //! ```sh
 //! cargo screens --locked
@@ -16,6 +16,7 @@
 //! re-assemble each screen from `catcard-ui` the way `catcard-fw` does; see `scenes.rs`.
 
 mod frame;
+mod mk;
 mod png;
 mod scenes;
 
@@ -23,11 +24,22 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use clap::Parser;
+use catcard_ui::st7789::{HEIGHT, WIDTH};
+use clap::{Parser, ValueEnum};
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Board {
+    Q1,
+    Mk3,
+    Mk4,
+    Mk5,
+}
 
 #[derive(Parser)]
-#[command(about = "Render CatCard's Q1 screens to PNG")]
+#[command(about = "Render CatCard's Q1 and Mk screens to PNG")]
 struct Args {
+    /// Target display and menu variant.
+    #[arg(long, value_enum, default_value = "q1")]
+    board: Board,
     /// Only scenes whose name contains one of these.
     #[arg(long)]
     filter: Vec<String>,
@@ -44,6 +56,12 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if !(1..=8).contains(&args.scale) {
+        bail!("--scale must be 1 to 8");
+    }
+    if args.board != Board::Q1 {
+        return mk::run(&args);
+    }
     let chosen: Vec<&scenes::Scene> = scenes::ALL
         .iter()
         .filter(|s| args.filter.is_empty() || args.filter.iter().any(|f| s.name.contains(f)))
@@ -57,16 +75,12 @@ fn main() -> Result<()> {
     if chosen.is_empty() {
         bail!("no scene matches {:?}; --list shows them", args.filter);
     }
-    if !(1..=8).contains(&args.scale) {
-        bail!("--scale must be 1 to 8");
-    }
-
     std::fs::create_dir_all(&args.out)
         .with_context(|| format!("creating {}", args.out.display()))?;
     for s in &chosen {
         let pixels = (s.render)().rgb565();
         let path = args.out.join(format!("{}.png", s.name));
-        std::fs::write(&path, png::encode(&pixels, args.scale))
+        std::fs::write(&path, png::encode::<WIDTH, HEIGHT>(&pixels, args.scale))
             .with_context(|| format!("writing {}", path.display()))?;
         println!("{}", path.display());
     }

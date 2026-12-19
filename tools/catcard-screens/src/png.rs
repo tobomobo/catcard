@@ -1,4 +1,5 @@
 //! RGB565 panel pixels to lossless RGB8 PNG, using the workspace's zlib and CRC.
+#[cfg(test)]
 use catcard_ui::st7789::{HEIGHT, WIDTH};
 
 fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
@@ -10,7 +11,7 @@ fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     png.extend_from_slice(&crc.to_be_bytes());
 }
 
-pub fn encode(pixels: &[u16], scale: usize) -> Vec<u8> {
+pub fn encode<const WIDTH: usize, const HEIGHT: usize>(pixels: &[u16], scale: usize) -> Vec<u8> {
     assert!((1..=8).contains(&scale));
     let (width, height) = (WIDTH * scale, HEIGHT * scale);
     assert_eq!(pixels.len(), WIDTH * HEIGHT);
@@ -53,44 +54,44 @@ pub fn encode(pixels: &[u16], scale: usize) -> Vec<u8> {
 
 #[test]
 fn every_screen_round_trips_to_the_original_panel_pixels() {
-    use catcard_png::{Buffers, WINDOW, fit, header, render};
-    use std::io::Read;
-
     let mut names = std::collections::HashSet::new();
     for screen in crate::scenes::ALL {
         assert!(names.insert(screen.name));
         let pixels = (screen.render)().rgb565();
-        assert!(
-            pixels.iter().any(|&p| p != pixels[0]),
-            "{} is blank",
-            screen.name
-        );
-        let bytes = encode(&pixels, 1);
-        assert_eq!(bytes, encode(&(screen.render)().rgb565(), 1));
-        let hdr = header(&bytes).unwrap();
-        let plan = fit(&hdr, WIDTH, HEIGHT);
-        assert_eq!((plan.w, plan.h), (WIDTH, HEIGHT));
-        let mut file = bytes.as_slice();
-        let mut rows = 0;
-        render(
-            &hdr,
-            &plan,
-            Buffers {
-                window: &mut vec![0; WINDOW],
-                lines: &mut vec![0; hdr.lines_needed()],
-                acc: &mut vec![0; Buffers::acc_needed(WIDTH)],
-                out: &mut vec![0; WIDTH],
-            },
-            [0; 3],
-            |buf| Ok(file.read(buf).unwrap()),
-            |y, row| {
-                assert_eq!(rows, y);
-                assert_eq!(row, &pixels[y * WIDTH..][..WIDTH], "{}", screen.name);
-                rows += 1;
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(rows, HEIGHT);
+        check::<WIDTH, HEIGHT>(screen.name, &pixels, &(screen.render)().rgb565());
     }
+}
+
+#[cfg(test)]
+pub fn check<const WIDTH: usize, const HEIGHT: usize>(name: &str, pixels: &[u16], again: &[u16]) {
+    use catcard_png::{Buffers, WINDOW, fit, header, render};
+    use std::io::Read;
+    assert!(pixels.iter().any(|&p| p != pixels[0]), "{name} is blank");
+    let bytes = encode::<WIDTH, HEIGHT>(pixels, 1);
+    assert_eq!(bytes, encode::<WIDTH, HEIGHT>(again, 1));
+    let hdr = header(&bytes).unwrap();
+    let plan = fit(&hdr, WIDTH, HEIGHT);
+    assert_eq!((plan.w, plan.h), (WIDTH, HEIGHT));
+    let mut file = bytes.as_slice();
+    let mut rows = 0;
+    render(
+        &hdr,
+        &plan,
+        Buffers {
+            window: &mut vec![0; WINDOW],
+            lines: &mut vec![0; hdr.lines_needed()],
+            acc: &mut vec![0; Buffers::acc_needed(WIDTH)],
+            out: &mut vec![0; WIDTH],
+        },
+        [0; 3],
+        |buf| Ok(file.read(buf).unwrap()),
+        |y, row| {
+            assert_eq!(rows, y);
+            assert_eq!(row, &pixels[y * WIDTH..][..WIDTH], "{}", name);
+            rows += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(rows, HEIGHT);
 }

@@ -10,11 +10,11 @@
 //! # How it reads
 //!
 //! A PIN here is two parts, written with a dash between them, and the page draws it that
-//! way: two cards side by side, `[ first ] - [ second ]`, each under its name, the whole
+//! way: two cards side by side, `[ first ] - [ second ]`, visible the whole
 //! time. Only one is live -- white, with the caret in it -- and the other says where it
 //! stands: still to come (a dim outline with its places), or done.
 //!
-//! Once the first part is sent its card keeps its dots, greyed, and the live card moves
+//! Once the first part is sent its card keeps its prints, greyed, and the live card moves
 //! right. Greyed and not ticked: **the first part is not checked.** Any first part gets
 //! words -- a mistyped one gets other words -- and nothing says whether the PIN was right
 //! until both parts have gone together. The page must not claim otherwise, so it never
@@ -27,14 +27,14 @@
 //! a mistyped first part or a device that is not theirs; the hint says to go back and
 //! type it again, which on this page is what CANCEL does once the second card is empty.
 //!
-//! Under that, what to do now, in grey, and the tries left in the accent once one has
-//! been spent. When the number row is scrambled, a bar across the foot maps each key to
-//! the digit it types, a cell over each key.
+//! Attempts stay in the header. Each half uses its own number row. The
+//! legend takes the very layout used for input and never marks a pressed key.
 
 use crate::canvas::{Canvas, Level, PAPER};
-use crate::icons::disc;
-use crate::text::{centred, draw_text_in, width_of};
-use crate::theme::{ACCENT, INK, RULE, SECONDARY, SLOT};
+use crate::icons::{PAW, disc};
+use crate::scramble::{LABELS, Layout as KeyLayout};
+use crate::text::{centred, draw_char_in, draw_text_in, width_of};
+use crate::theme::{ACCENT, FOCUS, INK, RULE, SECONDARY, SLOT};
 use crate::widgets::{CAPTION_GAP, Layout, header, hint};
 
 /// What the page shows.
@@ -59,41 +59,39 @@ pub struct PinPage<'a> {
     /// Hidden at full count deliberately: a permanent attempt counter reads as a threat
     /// on a device that is working normally.
     pub tries: Option<(u32, u32)>,
-    /// The number row's labels and what each key types this time, when the keys are
-    /// scrambled: one character per key, in the row's order. Spaces are ignored, so a
-    /// spaced legend reads the same.
-    pub legend: Option<(&'a str, &'a str)>,
+    /// Present when scrambling was requested. Even an identity mapping
+    /// should be shown explicitly if the user was expecting a shuffle.
+    pub legend: Option<KeyLayout>,
 }
 
 /// Where a card stands.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 enum Card {
-    /// Being typed: white, a dot per digit, the places left, the next one ringed.
+    /// Being typed: white, a paw per digit, the places left, the next one ringed.
     Live { typed: usize, caret: bool },
     /// Not yet: an outline in the rule's ink, its places in it too.
     Later,
-    /// Sent, with `n` digits: its dots, greyed, laid out as if the card held `of`. Not
+    /// Sent, with `n` digits: its prints, greyed, laid out as if the card held `of`. Not
     /// checked -- see the module docs.
     Sent { n: usize, of: usize },
 }
 
 /// Between the two cards: room for the dash that joins them.
 const DASH_ROOM: usize = 24;
+/// Extra space below the header before the two fields.
+const BEFORE_CARDS: usize = 14;
 /// Under the cards, before what to do.
 const AFTER_CARDS: usize = 10;
 
-/// The two cards across a canvas `w` wide, side by side and the same size: each one's
-/// left edge and width, first then second. `_second_live` is which one is being typed,
-/// which once decided the sizes and no longer does -- the dots fit either way, and two
-/// cards that never change shape are one less thing moving between the steps.
-fn columns(l: &Layout<'_>, w: usize, _second_live: bool) -> [(usize, usize); 2] {
+/// Both halves keep their position as the active field changes.
+fn columns(l: &Layout<'_>, w: usize) -> [(usize, usize); 2] {
     let pad = l.margin;
     let card = w.saturating_sub(2 * pad + DASH_ROOM) / 2;
     [(pad, card), (pad + card + DASH_ROOM, card)]
 }
 
 /// How tall a card is: a line of the title face and a margin above and below, which
-/// gives a dot room to read as a dot.
+/// leaves room for the prints to alternate in height.
 fn card_height(l: &Layout<'_>) -> usize {
     l.title.line_height() + 2 * l.margin
 }
@@ -123,7 +121,7 @@ fn words<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, y: usize, [a, b]: [&str;
     let x = w.saturating_sub(span) / 2;
     let after = draw_text_in(c, face, x, y, a, INK);
     draw_text_in(c, face, after + gap, y, b, INK);
-    y + face.line_height() + 3 * l.gap
+    y + face.line_height()
 }
 
 /// Draw `p` over the whole canvas. Returns the row under the last thing drawn above the
@@ -131,7 +129,8 @@ fn words<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, y: usize, [a, b]: [&str;
 pub fn draw<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, p: &PinPage<'_>) -> usize {
     c.clear();
     let w = c.width();
-    let mut y = header(c, l, "Enter PIN", "");
+    let mut y = heading(c, l, p) + BEFORE_CARDS;
+    let legend = p.legend.filter(|_| !p.busy);
 
     let live = Card::Live {
         typed: p.typed,
@@ -156,19 +155,8 @@ pub fn draw<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, p: &PinPage<'_>) -> u
         None => (live, Card::Later),
     };
 
-    // Each card's name over it: white over the live one, grey over the other.
-    let [(lx, lw), (rx, rw)] = columns(l, w, p.words.is_some());
-    let name_ink = |card: Card| {
-        if matches!(card, Card::Live { .. }) {
-            INK
-        } else {
-            SECONDARY
-        }
-    };
-    draw_text_in(c, l.body, lx, y, "First part", name_ink(first));
-    draw_text_in(c, l.body, rx, y, "Second part", name_ink(second));
-    y += l.body.line_height() + CAPTION_GAP;
-
+    // The white field and caret already identify the active half.
+    let [(lx, lw), (rx, rw)] = columns(l, w);
     let card_h = card_height(l);
     card(c, l, (lx, y, lw, card_h), p.max, first);
     card(c, l, (rx, y, rw, card_h), p.max, second);
@@ -178,51 +166,57 @@ pub fn draw<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, p: &PinPage<'_>) -> u
     c.fill_rect(dash_x, y + card_h / 2 - 1, dash_w, 2, SECONDARY);
     y += card_h + AFTER_CARDS;
 
-    // What to do now.
-    let (mut a, mut b) = ([0u8; 10], [0u8; 10]);
-    let range = [
-        digits(&mut a, p.min as u32),
-        " to ",
-        digits(&mut b, p.max as u32),
-        " digits, then ENTER",
-    ];
-    if let Some(pair) = p.words {
-        y = words(c, l, y, pair);
-        // What the words are for, said once: a device that shows the wrong ones may not be
-        // the owner's, and the second part is what it would be after. No key is promised
-        // here -- on this page CANCEL only backs out -- just the one thing not to do.
-        y = if p.typed == 0 {
-            hint(c, l, y, "Not yours? CANCEL, retype the first part")
-        } else if p.typed < p.min {
-            line(c, l, y, &range, SECONDARY)
-        } else {
-            hint(c, l, y, "ENTER to log in")
-        };
-    } else if p.busy {
-        y = hint(c, l, y, "Getting your words...");
-    } else if p.typed < p.min {
-        y = line(c, l, y, &range, SECONDARY);
-    } else {
-        y = hint(c, l, y, "ENTER to see your words");
+    if p.busy {
+        return hint(c, l, y, "Getting your words...");
     }
 
-    if let Some((left, of)) = p.tries {
-        // Once a try is spent, that must not be missed. "<n> of <m> tries left", without
-        // a formatter.
-        let (mut a, mut b) = ([0u8; 10], [0u8; 10]);
-        let parts = [
+    if let Some(pair) = p.words {
+        y = words(c, l, y + if legend.is_some() { 2 } else { 14 }, pair);
+    }
+    let end = hint(c, l, y + if p.words.is_some() { 8 } else { 16 }, prompt(p));
+    if let Some(layout) = legend {
+        key_bar(c, l, &layout);
+    }
+    end
+}
+
+fn heading<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, p: &PinPage<'_>) -> usize {
+    let Some((left, total)) = p.tries else {
+        return header(c, l, "Enter PIN", "");
+    };
+    let bottom = header(c, l, "", "");
+    draw_text_in(c, l.title, l.margin, 0, "Enter PIN", INK);
+    let (mut a, mut b) = ([0u8; 10], [0u8; 10]);
+    let parts = if left == 1 {
+        ["Last try", "", "", ""]
+    } else {
+        [
             digits(&mut a, left),
             " of ",
-            digits(&mut b, of),
+            digits(&mut b, total),
             " tries left",
-        ];
-        y = line(c, l, y, &parts, ACCENT);
+        ]
+    };
+    let span: usize = parts.iter().map(|s| width_of(l.body, s)).sum();
+    let mut x = c.width().saturating_sub(l.margin + span);
+    for part in parts {
+        x = draw_text_in(c, l.body, x, 4, part, ACCENT);
     }
+    bottom
+}
 
-    if let (false, Some((keys, types))) = (p.busy, p.legend) {
-        key_bar(c, l, keys, types);
+/// One hint for the current step. CANCEL starts over only while the
+/// second field is empty. After that it deletes one digit.
+fn prompt(p: &PinPage<'_>) -> &'static str {
+    match (p.words.is_some(), p.typed) {
+        (true, 0) => "Wrong words? Press CANCEL",
+        (_, n) if n < p.min => match (p.min, p.max) {
+            (2, 6) => "2 to 6 digits per part",
+            _ => "Keep typing",
+        },
+        (false, _) => "ENTER to see words",
+        (true, _) => "ENTER to log in",
     }
-    y
 }
 
 /// One card in the rectangle `(x, y, w, h)`.
@@ -246,7 +240,7 @@ fn card<C: Canvas + ?Sized>(
         }
         Card::Sent { n, of } => {
             outline(c, rect, SECONDARY);
-            // Only the dots: the places left are drawn in the page's own ground, which
+            // Only the prints: the places left are drawn in the page's own ground, which
             // is to say not at all, and there is no caret.
             places(c, l, rect, of.min(max), n, (SECONDARY, PAPER), false);
         }
@@ -261,7 +255,7 @@ fn outline<C: Canvas + ?Sized>(c: &mut C, (x, y, w, h): (usize, usize, usize, us
 }
 
 /// `max` places across a card, each an equal share of it, `typed` of them filled with a
-/// dot in `ink`, and the rest a small mark in `slot`. With `caret`, the next place is a
+/// paw in `ink`, and the rest a small mark in `slot`. With `caret`, the next place is a
 /// ring in `ink`: where the next digit goes, blinking as a text cursor would.
 fn places<C: Canvas + ?Sized>(
     c: &mut C,
@@ -283,7 +277,15 @@ fn places<C: Canvas + ?Sized>(
     for i in 0..max {
         let cx = x0 + i * step;
         if i < n {
-            disc(c, cx, cy, r, ink);
+            // Alternating heights retain the walking trail inside each PIN half.
+            let (pw, ph) = (PAW.width as usize, PAW.height as usize);
+            if step >= pw && h >= ph {
+                let gap = h - ph;
+                let top = y + if i % 2 == 0 { gap / 4 } else { gap - gap / 4 };
+                crate::splash::draw_bitmap_scaled_in(c, &PAW, cx - pw / 2, top, 1, ink);
+            } else {
+                disc(c, cx, cy, r, ink);
+            }
         } else if caret && i == n {
             disc(c, cx, cy, r, ink);
             disc(c, cx, cy, r.saturating_sub(2), slot_ground(ink));
@@ -303,61 +305,88 @@ fn slot_ground(ink: Level) -> Level {
     }
 }
 
-/// `parts` as one centred line in the body face. Returns the row under it.
-fn line<C: Canvas + ?Sized>(
-    c: &mut C,
-    l: &Layout<'_>,
-    y: usize,
-    parts: &[&str],
-    ink: Level,
-) -> usize {
-    let w: usize = parts.iter().map(|s| width_of(l.body, s)).sum();
-    let mut x = c.width().saturating_sub(w) / 2;
-    for s in parts {
-        x = draw_text_in(c, l.body, x, y, s, ink);
+/// Room for the printed keys and their corresponding PIN digits.
+fn key_bar_height(l: &Layout<'_>) -> usize {
+    l.body.line_height() + l.title.line_height() + 16
+}
+
+pub fn key_bar<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, layout: &KeyLayout) {
+    let w = c.width();
+    let top = c.height().saturating_sub(key_bar_height(l));
+    c.fill_rect(l.margin, top, w.saturating_sub(2 * l.margin), 1, RULE);
+    if layout.is_plain() {
+        let msg = "Keys as printed";
+        draw_text_in(c, l.body, centred(l.body, msg, w), top + 16, msg, ACCENT);
+        return;
     }
-    y + l.body.line_height() + l.gap
-}
-
-/// How tall the scrambled row's bar is: a rule, the key's own label, what it types.
-pub fn key_bar_height(l: &Layout<'_>) -> usize {
-    1 + BAR_PAD + l.body.line_height() + l.title.line_height() + BAR_PAD
-}
-
-/// Air above and below the bar's two lines.
-const BAR_PAD: usize = 3;
-
-/// The scrambled number row as a bar across the foot of the page, one cell per key, in
-/// the keys' own order -- the number row is the keyboard's top row, directly under the
-/// panel, so each cell sits over the key it describes. In each cell, small and grey, the
-/// label printed on the key; under it, large and white, the digit it types this time,
-/// which is what the eye is looking for.
-fn key_bar<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, keys: &str, types: &str) {
-    let keys = keys.bytes().filter(|b| *b != b' ');
-    let types = types.bytes().filter(|b| *b != b' ');
-    let n = keys.clone().count().max(1);
-    let (w, h) = (c.width(), c.height());
-    let top = h.saturating_sub(key_bar_height(l));
-    c.fill_rect(0, top, w, 1, RULE);
-    let (cell_top, cell_h) = (top + 1, h.saturating_sub(top + 1));
-    for (i, (k, t)) in keys.zip(types).enumerate() {
-        let (x0, x1) = (i * w / n, (i + 1) * w / n);
-        if i > 0 {
-            c.fill_rect(x0, cell_top, 1, cell_h, RULE);
-        }
-        let mid = (x0 + x1) / 2;
-        let (k, t) = ([k], [t]);
-        let (k, t) = (
-            core::str::from_utf8(&k).unwrap_or("?"),
-            core::str::from_utf8(&t).unwrap_or("?"),
+    let ky = top + 7;
+    let ty = ky + l.body.line_height() + 4;
+    draw_text_in(c, l.body, l.margin, ky, "Key", SECONDARY);
+    draw_text_in(c, l.body, l.margin, ty + 3, "PIN", FOCUS);
+    let start = 40;
+    for (i, key) in LABELS.into_iter().enumerate() {
+        let mid = start + (2 * i + 1) * w.saturating_sub(start) / (2 * LABELS.len());
+        let k = b'0' + key;
+        let t = b'0' + layout.digit(key);
+        draw_char_in(
+            c,
+            l.body,
+            mid.saturating_sub(l.body.advance(k) / 2),
+            ky,
+            k,
+            INK,
         );
-        let ky = cell_top + BAR_PAD;
-        let kx = mid.saturating_sub(width_of(l.body, k) / 2);
-        draw_text_in(c, l.body, kx, ky, k, SECONDARY);
-        let ty = ky + l.body.line_height();
-        let tx = mid.saturating_sub(width_of(l.title, t) / 2);
-        draw_text_in(c, l.title, tx, ty, t, INK);
+        draw_char_in(
+            c,
+            l.title,
+            mid.saturating_sub(l.title.advance(t) / 2),
+            ty,
+            t,
+            FOCUS,
+        );
     }
+}
+
+/// A failed attempt. Keep the existing length diagnostic, never the PIN.
+pub fn wrong<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, left: u32, sent: u32) {
+    c.clear();
+    let y = header(c, l, "Wrong PIN", "");
+    let suffix = if left == 1 {
+        " try left"
+    } else {
+        " tries left"
+    };
+    let (mut n, mut m) = ([0u8; 10], [0u8; 10]);
+    let (remaining, sent) = (digits(&mut n, left), digits(&mut m, sent));
+    let w = c.width();
+    let x = w.saturating_sub(width_of(l.title, remaining) + width_of(l.title, suffix)) / 2;
+    let x = draw_text_in(c, l.title, x, y + 22, remaining, ACCENT);
+    draw_text_in(c, l.title, x, y + 22, suffix, ACCENT);
+    let label = "Submitted length  ";
+    let x = w.saturating_sub(width_of(l.body, label) + width_of(l.body, sent)) / 2;
+    let x = draw_text_in(c, l.body, x, y + 52, label, SECONDARY);
+    draw_text_in(c, l.body, x, y + 52, sent, INK);
+    if left == 0 {
+        hint(c, l, y + 88, "This device is permanently locked.");
+    } else if left == 1 {
+        hint(c, l, y + 88, "One more wrong PIN will permanently");
+        hint(
+            c,
+            l,
+            y + 88 + l.body.line_height() + l.gap,
+            "lock this device.",
+        );
+    }
+    hint(
+        c,
+        l,
+        c.height().saturating_sub(24),
+        if left == 0 {
+            "Press any key to acknowledge"
+        } else {
+            "Press any key to continue"
+        },
+    );
 }
 
 /// `v` in decimal, into `buf`.
@@ -414,13 +443,12 @@ mod tests {
         assert_eq!(digits(&mut b, u32::MAX), "4294967295");
     }
 
-    /// The roles are on the page: a rule under the title, grey names and hint, and the
-    /// places still to fill.
+    /// The title rule, a single hint, and the places still to fill.
     #[test]
     fn the_page_has_its_hierarchy() {
         let c = drawn(&page(2));
         assert!(count(&c, RULE) > 200, "a rule across the page");
-        assert!(count(&c, SECONDARY) > 0, "a name and a hint");
+        assert!(count(&c, SECONDARY) > 0, "an input hint");
         assert!(count(&c, SLOT) > 0, "the empty places");
     }
 
@@ -439,10 +467,9 @@ mod tests {
     fn the_live_card_moves_right() {
         let white =
             |c: &Gray320x240, x: usize| (16..240).filter(|&y| c.get(x, y) == INK).count() > 30;
-        let [(lx, _), (rx, rw)] = columns(&Layout::roomy(), 320, false);
+        let [(lx, lw), (rx, rw)] = columns(&Layout::roomy(), 320);
         let first = drawn(&page(2));
         assert!(white(&first, lx + 2) && !white(&first, rx + rw / 2));
-        let [(lx, lw), (rx, _)] = columns(&Layout::roomy(), 320, true);
         let second = drawn(&PinPage {
             words: Some(["orbit", "lantern"]),
             ..page(0)
@@ -450,18 +477,28 @@ mod tests {
         assert!(!white(&second, lx + lw / 2) && white(&second, rx + 2));
     }
 
-    /// Each card has room for six dots at full size.
+    /// Each typed digit adds exactly one whole print, even in the last slot.
     #[test]
-    fn the_cards_hold_six_full_dots() {
-        let l = Layout::roomy();
-        for [(_, a), (_, b)] in [columns(&l, 320, false), columns(&l, 320, true)] {
-            assert_eq!(a, b, "the two parts' cards differ");
-            assert_eq!(dot_radius(&l, a, 6), DOT_R);
+    fn both_halves_hold_six_distinct_prints() {
+        let pixels = PAW
+            .pixels
+            .iter()
+            .map(|b| b.count_ones() as usize)
+            .sum::<usize>();
+        for words in [None, Some(["orbit", "lantern"])] {
+            for typed in 0..=6 {
+                let c = drawn(&PinPage {
+                    words,
+                    caret: false,
+                    ..page(typed)
+                });
+                assert_eq!(count(&c, crate::field::MARK), typed * pixels);
+            }
         }
     }
 
     /// The words are the device's, not the owner's typing: on the second part the first
-    /// card holds only its tick, and the words are drawn under the cards, in full ink.
+    /// card holds only its prints, and the words are drawn under the cards, in full ink.
     #[test]
     fn the_words_are_not_in_the_first_card() {
         let l = Layout::roomy();
@@ -471,9 +508,9 @@ mod tests {
         };
         let panel = drawn(&p);
         let mut scratch = Gray320x240::new();
-        let top = 16 + header(&mut scratch, &l, "", "") + l.body.line_height() + CAPTION_GAP;
+        let top = 16 + header(&mut scratch, &l, "", "") + BEFORE_CARDS;
         let bottom = top + card_height(&l);
-        let [(lx, lw), _] = columns(&l, 320, true);
+        let [(lx, lw), _] = columns(&l, 320);
         let ink_in_card = (top..bottom)
             .flat_map(|y| (lx..lx + lw).map(move |x| (x, y)))
             .any(|(x, y)| panel.get(x, y) == INK);
@@ -488,7 +525,7 @@ mod tests {
     #[test]
     fn a_sent_first_part_is_greyed_not_ticked() {
         let l = Layout::roomy();
-        let [(lx, lw), _] = columns(&l, 320, false);
+        let [(lx, lw), _] = columns(&l, 320);
         for p in [
             PinPage {
                 busy: true,
@@ -499,15 +536,9 @@ mod tests {
                 ..page(0)
             },
         ] {
-            let second = p.words.is_some();
-            let [(lx, lw), _] = if second {
-                columns(&l, 320, true)
-            } else {
-                [(lx, lw), (0, 0)]
-            };
             let panel = drawn(&p);
             let mut scratch = Gray320x240::new();
-            let top = 16 + header(&mut scratch, &l, "", "") + l.body.line_height() + CAPTION_GAP;
+            let top = 16 + header(&mut scratch, &l, "", "") + BEFORE_CARDS;
             let rows = top..top + card_height(&l);
             let grey = rows
                 .clone()
@@ -517,9 +548,9 @@ mod tests {
             let white = rows
                 .flat_map(|y| (lx..lx + lw).map(move |x| (x, y)))
                 .any(|(x, y)| panel.get(x, y) == INK);
-            assert!(grey > 200, "the dots are not shown greyed: {grey}");
+            assert!(grey > 200, "the prints are not shown greyed: {grey}");
             assert!(!white, "the sent part is drawn as if live or checked");
-            // And the dots stay in their card: the gap under the cards is empty.
+            // And the prints stay in their card: the gap under the cards is empty.
             let bottom = top + card_height(&l);
             let spill =
                 (bottom..bottom + AFTER_CARDS).any(|y| (0..320).any(|x| panel.get(x, y) != PAPER));
@@ -536,7 +567,7 @@ mod tests {
         let p = PinPage {
             words: Some(["abstract", "together"]),
             tries: Some((12, 13)),
-            legend: Some(("1 2 3 4 5 6 7 8 9 0", "7 3 0 1 9 4 2 8 6 5")),
+            legend: Some(KeyLayout::PLAIN),
             ..page(3)
         };
         let l = Layout::roomy();
@@ -545,24 +576,125 @@ mod tests {
         assert!(bottom <= room, "{bottom} rows above a bar at {room}");
     }
 
-    /// The bar has a cell per key, each with the digit it types.
     #[test]
-    fn the_key_bar_spans_the_page() {
-        let mut panel = Gray320x240::new();
-        let mut c = Inset::new(&mut panel, 16);
-        let p = PinPage {
-            legend: Some(("1234567890", "7301942865")),
+    fn legend_shows_the_actual_layout_including_zero_and_fixed_points() {
+        let l = Layout::roomy();
+        for layout in [
+            KeyLayout::shuffled(|_| Ok::<_, ()>(0)).unwrap(),
+            KeyLayout::shuffled(|n| Ok::<_, ()>(if n == 2 { 0 } else { n - 1 })).unwrap(),
+        ] {
+            let frame = drawn(&PinPage {
+                legend: Some(layout),
+                ..page(1)
+            });
+            let row = frame.height() - key_bar_height(&l);
+            assert!((6..314).all(|x| frame.get(x, row) == RULE));
+            for (i, key) in [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].into_iter().enumerate() {
+                let mid = 54 + 28 * i;
+                for (face, ch, y, ink) in [
+                    (l.body, b'0' + key, row + 7, INK),
+                    (l.title, b'0' + layout.digit(key), row + 25, FOCUS),
+                ] {
+                    for dy in 0..face.line_height() {
+                        for dx in 0..face.advance(ch) {
+                            let expected = if face.coverage(ch, dx, dy) > 0 {
+                                ink
+                            } else {
+                                PAPER
+                            };
+                            assert_eq!(
+                                frame.get(mid - face.advance(ch) / 2 + dx, y + dy),
+                                expected,
+                                "key {key}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn identity_mapping_has_an_explicit_notice_instead_of_duplicate_rows() {
+        let c = drawn(&PinPage {
+            legend: Some(KeyLayout::PLAIN),
+            ..page(0)
+        });
+        let l = Layout::roomy();
+        let top = c.height() - key_bar_height(&l);
+        let mut expected = Gray320x240::new();
+        let msg = "Keys as printed";
+        draw_text_in(
+            &mut expected,
+            l.body,
+            centred(l.body, msg, 320),
+            top + 16,
+            msg,
+            ACCENT,
+        );
+        for y in top + 1..240 {
+            assert!((0..320).all(|x| c.get(x, y) == expected.get(x, y)));
+        }
+    }
+
+    #[test]
+    fn editing_never_highlights_a_key_or_changes_the_mapping() {
+        let layout = KeyLayout::shuffled(|_| Ok::<_, ()>(0)).unwrap();
+        let base = PinPage {
+            legend: Some(layout),
             ..page(0)
         };
-        draw(&mut c, &Layout::roomy(), &p);
-        let row = c.height() - key_bar_height(&Layout::roomy());
-        assert!(
-            (0..c.width()).all(|x| c.get(x, row) == RULE),
-            "a rule edge to edge"
-        );
-        // Nine dividers between ten cells.
-        let below = row + 2;
-        let dividers = (1..c.width()).filter(|&x| c.get(x, below) == RULE).count();
-        assert_eq!(dividers, 9);
+        let frame = drawn(&base);
+        let l = Layout::roomy();
+        let row = frame.height() - key_bar_height(&l);
+        for words in [None, Some(["abstract", "together"])] {
+            for typed in 0..=6 {
+                for caret in [false, true] {
+                    let mut panel = Gray320x240::new();
+                    let p = PinPage {
+                        typed,
+                        caret,
+                        words,
+                        first: 6,
+                        tries: Some((1, 13)),
+                        ..base
+                    };
+                    let end = draw(&mut Inset::new(&mut panel, 16), &l, &p);
+                    assert!(end + 16 <= row);
+                    for y in row..240 {
+                        assert!((0..320).all(|x| frame.get(x, y) == panel.get(x, y)));
+                    }
+                    // ENTER is only available after the minimum. The last
+                    // attempt stays visible through every edit.
+                    assert_eq!(prompt(&p).starts_with("ENTER"), typed >= p.min);
+                    assert_eq!(prompt(&p).contains("CANCEL"), words.is_some() && typed == 0);
+                    assert!((16..38).any(|y| (190..320).any(|x| panel.get(x, y) == ACCENT)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrong_pin_warns_only_at_the_limit_and_acknowledges_lockout() {
+        let render = |left| {
+            let mut panel = Gray320x240::new();
+            wrong(&mut Inset::new(&mut panel, 16), &Layout::roomy(), left, 9);
+            panel
+        };
+        let (normal, last, locked) = (render(12), render(1), render(0));
+        let warning = |c: &Gray320x240| (125..200).any(|y| (0..320).any(|x| c.get(x, y) != PAPER));
+        assert!(!warning(&normal));
+        assert!(warning(&last) && warning(&locked));
+        assert!((216..240).any(|y| (0..320).any(|x| last.get(x, y) != locked.get(x, y))));
+    }
+
+    #[test]
+    fn fetching_words_clears_the_old_legend_and_hides_actions() {
+        let c = drawn(&PinPage {
+            busy: true,
+            legend: Some(KeyLayout::PLAIN),
+            ..page(4)
+        });
+        assert!((150..240).all(|y| (0..320).all(|x| c.get(x, y) == PAPER)));
     }
 }

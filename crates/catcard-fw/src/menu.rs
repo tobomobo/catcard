@@ -2422,7 +2422,6 @@ impl MenuScreen {
             return draw_grid(panel, items, self.cursor, self.off, self.strip());
         }
         let (title, note) = menu_head(screen, no_seed);
-        #[cfg(feature = "board-q1")]
         let mut values = [const { heapless::String::<16>::new() }; 8];
         let view = build_menu_view(
             title,
@@ -2430,7 +2429,6 @@ impl MenuScreen {
             items,
             self.off,
             self.cursor,
-            #[cfg(feature = "board-q1")]
             (screen == Screen::Settings).then_some(&mut values),
         );
         // Through the marks path, like every other screen that renders a document: a
@@ -2483,7 +2481,6 @@ impl MenuScreen {
             return;
         }
         let (title, note) = menu_head(screen, blank);
-        #[cfg(feature = "board-q1")]
         let mut values = [const { heapless::String::<16>::new() }; 8];
         let mut view = build_menu_view(
             title,
@@ -2491,7 +2488,6 @@ impl MenuScreen {
             items,
             self.off,
             self.cursor,
-            #[cfg(feature = "board-q1")]
             (screen == Screen::Settings).then_some(&mut values),
         );
         let old = view.off();
@@ -2557,74 +2553,8 @@ fn grid_move(cursor: usize, len: usize, k: Key) -> usize {
 /// next and up off the top row turns back -- the same keys, no new ones to learn. A menu
 /// longer than a page says which page it is on, under the middle column.
 #[cfg(feature = "board-q1")]
-/// The art a grid cell shows for a label, if that label has any.
-///
-/// **This is also what decides whether a menu is a grid at all.** A menu every one of
-/// whose entries answers here is drawn as pictures on the Q1; one with an entry that
-/// does not stays a list. So adding a grid is drawing its icons, and a half-drawn set
-/// never produces a screen of named empty boxes.
 #[cfg(feature = "board-q1")]
-fn grid_icon(label: &str) -> Option<&'static catcard_ui::art::indexed::Indexed> {
-    use catcard_ui::art::menuicons as art;
-    Some(match label {
-        // The main menu.
-        "Sign" => &art::SIGN,
-        "New" => &art::NEW_PASSPHRASE,
-        "Import" => &art::IMPORT_PASSPHRASE,
-        "Addresses" => &art::ADDRESS_LIST,
-        "Notes" => &art::NOTES,
-        "Utils" => &art::UTILS,
-        "Settings" => &art::SETTINGS,
-        "Scan QR" => &art::SCAN_QR_CODE,
-        "Derive" => &art::DERIVE_KEY,
-        // A BIP-85 password child, typed rather than shown: the BIP-85 art, which is
-        // not on this page otherwise.
-        "Type Passwords" => &art::DERIVE_BIP85_INDEX,
-        // The Derive grid.
-        "Back to root" => &art::RETURN_ROOT_KEY,
-        "Passphrase" => &art::DERIVE_PASSPHRASE,
-        "BIP-85" => &art::DERIVE_BIP85_INDEX,
-        "Import key" => &art::IMPORT_PASSPHRASE,
-        "XOR split" => &art::XOR_SPLIT,
-        "XOR join" => &art::XOR_JOIN,
-        // A key in shares: the secure-key art, which this grid does not otherwise use.
-        "Codex32" => &art::SECURE_KEY,
-        // A key held by several devices: the card-details art, which this grid does not
-        // otherwise use.
-        "TSS wallets" => &art::CARD_DETAILS,
-        "Key vault" => &art::KEY_VAULT,
-        "New words" => &art::NEW_WORDS,
-        // The Sign grid.
-        "Scan" => &art::SIGN_QR,
-        "From SD" => &art::SIGN_SD,
-        // Joining a signature another member started, from the card or a code: the card
-        // art, which is where a session is found.
-        "Join signing" => &art::SIGN_SD,
-        // Batch reuses the SD icon: it is the same source, done for every file at once.
-        "Batch sign" => &art::SIGN_SD,
-        "By NFC" => &art::SIGN_NFC,
-        "Message" => &art::SIGN_TEXT,
-        "Text file" => &art::SIGN_TEXT_FILE,
-        "Verify" => &art::VERIFY_SIGNATURE,
-        // The Utils grid.
-        "Analyze RNG" => &art::ANALYZE_RNG,
-        "USB Drive" => &art::USB_DRIVE,
-        "Export wallet" => &art::EXPORT_WALLET,
-        "Browse files" => &art::MICROSD_BROWSE,
-        "Format" => &art::MICROSD_FORMAT,
-        "SD card" => &art::CARD_DETAILS,
-        "Delete PSBTs" => &art::DELETE_PSBTS,
-        "Paper wallet" => &art::PAPER_WALLET,
-        "WIF Store" => &art::WIF_STORE,
-        "NFC Tools" => &art::NFC_TOOLS,
-        "Games" => &art::GAMES,
-        "Backup" => &art::BACKUP,
-        "Upgrade Firmware" => &art::FIRMWARE_UPGRADE,
-        // Only the boards with no power button still offer this.
-        "Logout" => &art::LOGOUT,
-        _ => return None,
-    })
-}
+use catcard_ui::q1::grid_icon;
 
 /// Paint one page of a menu's icons onto a surface.
 ///
@@ -2638,6 +2568,7 @@ fn grid_frame<C: catcard_ui::canvas::Canvas + ?Sized>(
     items: &[&str],
     cursor: usize,
     off: usize,
+    focused: bool,
 ) {
     use catcard_ui::grid::{CELLS, Cell, ROWS};
     let (col, row) = catcard_ui::grid::place(cursor);
@@ -2657,7 +2588,7 @@ fn grid_frame<C: catcard_ui::canvas::Canvas + ?Sized>(
         display::LAYOUT.title,
         display::LAYOUT.body,
         &cells,
-        within,
+        if focused { within } else { CELLS },
         off,
         items.len(),
         |c, art, x, y| {
@@ -2707,7 +2638,7 @@ fn grid_strip_frame(
     strip: display::Strip,
 ) {
     display::strip_frame(c, strip, GRID_STRIP_INK, |band| {
-        grid_frame(band, items, cursor, off)
+        grid_frame(band, items, cursor, off, strip != display::Strip::Focused)
     });
 }
 
@@ -3106,9 +3037,8 @@ fn menu_head(screen: Screen, blank: bool) -> (&'static str, Line) {
     (title, note)
 }
 
-/// Short current values for the Q1 Settings list. The idle value names logout
+/// Short current values for the Settings list. The idle value names logout
 /// explicitly because the same menu entry also opens the battery power-off timer.
-#[cfg(feature = "board-q1")]
 fn setting_value(name: &str, prefs: &crate::prefs::Prefs) -> Option<heapless::String<16>> {
     use catcard_settings::prefs::FeeCap;
     let mut value = heapless::String::new();
@@ -3155,7 +3085,7 @@ fn build_menu_view<'a>(
     items: &'a [&'a str],
     off: usize,
     cursor: usize,
-    #[cfg(feature = "board-q1")] values: Option<&'a mut [heapless::String<16>]>,
+    values: Option<&'a mut [heapless::String<16>]>,
 ) -> catcard_ui::scroll::ScrollView<'a> {
     use catcard_ui::scroll::{Line as DLine, ScrollView};
 
@@ -3167,17 +3097,22 @@ fn build_menu_view<'a>(
     let prefs = crate::prefs::current();
     // Decorate only the displayed text. Keep the original id for navigation,
     // policy checks and dispatch, even when the list is filtered or animated.
-    #[cfg(feature = "board-q1")]
     let mut slots = values.unwrap_or_default().iter_mut();
     for (i, &item) in items.iter().enumerate() {
         let line = DLine::item(item, i as u32).wrapped();
-        #[cfg(feature = "board-q1")]
         let line = if slots.len() != 0
             && let Some(value) = setting_value(item, &prefs)
             && let Some(row) = slots.next()
         {
             *row = value;
-            line.aside(row.as_str())
+            #[cfg(feature = "board-q1")]
+            {
+                line.aside(row.as_str())
+            }
+            #[cfg(not(feature = "board-q1"))]
+            {
+                catcard_ui::mk::setting(item, i as u32, row.as_str())
+            }
         } else {
             line
         };
@@ -6764,10 +6699,7 @@ pub(crate) fn toggle_list_from(
                 ScrollView::build(&lines, display::SCREEN_W, display::SCREEN_H, display::FONTS);
             view.set_off(off);
             view.select(cursor as u32);
-            #[cfg(feature = "board-q1")]
-            display::draw_with_marks(ui.panel, &view, |c| catcard_ui::scroll::render(c, &view));
-            #[cfg(not(feature = "board-q1"))]
-            display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
+            display::draw_list(ui.panel, &view, display::Strip::Off);
             off = view.off();
         }
 
@@ -7663,10 +7595,7 @@ fn chain_settings(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<'
             view.select(cursor as u32);
             // The same one-pass path every list takes, so a chain's logo reaches the
             // panel inside the frame rather than after it.
-            #[cfg(feature = "board-q1")]
-            display::draw_with_marks(ui.panel, &view, |c| catcard_ui::scroll::render(c, &view));
-            #[cfg(not(feature = "board-q1"))]
-            display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
+            display::draw_list(ui.panel, &view, display::Strip::Off);
             off = view.off();
         }
 
@@ -11575,13 +11504,25 @@ pub(crate) fn show_words(ui: &mut Ui<'_>, m: &catcard_wallet::bip39::Mnemonic) {
     // screen, written down without scrolling; one a line on the narrow panels.
     let two = display::FONTS.colour;
     let texts = if two { word_pairs(m) } else { word_texts(m) };
+    let mut heading = Line::new();
+    let title = if two {
+        let _ = write!(heading, "Write down {} words", m.word_count());
+        heading.as_str()
+    } else {
+        let _ = write!(heading, "Write {} words", m.word_count());
+        heading.as_str()
+    };
     let mut lines: heapless::Vec<Row, 27> = heapless::Vec::new();
-    let _ = lines.push(Row::title("Write these down"));
-    // The same words as BitCan glyphs, for an owner who keeps them that way. A note
-    // about the page rather than part of the backup, so it is in the secondary ink.
     let alt = cfg!(not(feature = "board-mk3"));
-    if alt {
-        let _ = lines.push(Row::body("1: show as BitCan").small().muted());
+    // On Mk4/5 the alternate view shares the title row so the first
+    // three complete words fit, just as on Mk3.
+    if alt && !two {
+        let _ = lines.push(Row::body(title).small().aside("1: BitCan"));
+    } else {
+        let _ = lines.push(Row::title(title));
+        if alt {
+            let _ = lines.push(Row::body("1: show as BitCan").small().muted());
+        }
     }
     for (i, s) in texts.iter().enumerate() {
         // A rule between each block of twelve.

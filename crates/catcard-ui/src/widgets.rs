@@ -30,7 +30,7 @@ impl Layout<'static> {
     /// geometry the screens were first drawn with -- note at 15, rows from 21 every 7.
     pub const fn compact() -> Self {
         Self {
-            title: &peep7x14::FONT,
+            title: crate::mk::FONTS.title,
             body: &misc4x6::FONT,
             gap: 1,
             margin: 2,
@@ -53,8 +53,8 @@ impl Layout<'static> {
     /// rather than six cramped ones.
     pub const fn compact_words() -> Self {
         Self {
-            title: &peep7x14::FONT,
-            body: &peep7x14::FONT,
+            title: crate::mk::FONTS.title,
+            body: crate::mk::FONTS.body,
             gap: 1,
             margin: 2,
         }
@@ -496,11 +496,8 @@ pub struct QrLayout {
     pub text_x: usize,
 }
 
-/// The level a QR screen's surround is painted in. Dark: on the one-bit panels it is
-/// unlit like a cleared screen, and through the colour panel's greys it is the grey every
-/// other screen is drawn on, so the symbol's page is not a black hole between two grey
-/// ones. The symbol itself stays black on white.
-pub const QR_SURROUND: Level = 3;
+/// Match the black page background around the white QR quiet zone.
+pub const QR_SURROUND: Level = crate::canvas::PAPER;
 
 /// A QR on the left and its payload on the right, in blocks of four characters.
 ///
@@ -511,7 +508,7 @@ pub const QR_SURROUND: Level = 3;
 ///
 /// So the text gets the larger face wherever the panel can hold the whole payload in it,
 /// dropping to the small face rather than truncating: a partly shown address is not
-/// something anybody can check. The OLED keeps the widest text that fits. On Q1, the number of blocks a line is whichever
+/// something anybody can check. On Q1, the number of blocks a line is whichever
 /// of four, three or two leaves the symbol the most pixels a module -- the bigger the
 /// modules, the further away a camera reads them -- with more blocks winning a tie, and
 /// one block a line only when nothing wider fits. If that leaves less than one pixel per
@@ -568,23 +565,28 @@ pub fn qr_text_fit(
             },
         })
     };
+    // On the OLED a narrower column of text can double a one-pixel
+    // module. Keep the larger face and more blocks on ties.
+    let mut oled: Option<QrLayout> = None;
     for (large, face) in [(true, faces.0), (false, faces.1)] {
         let mut best: Option<QrLayout> = None;
         for blocks in (2..=BLOCKS_PER_LINE).rev() {
             if let Some(l) = place(large, face, blocks)
                 && best.is_none_or(|b| l.scale > b.scale)
             {
-                if w <= 128 {
-                    return Some(l);
-                }
                 best = Some(l);
             }
         }
         if let Some(l) = best.or_else(|| place(large, face, 1)) {
-            return Some(l);
+            if w > 128 {
+                return Some(l);
+            }
+            if oled.is_none_or(|b| l.scale > b.scale) {
+                oled = Some(l);
+            }
         }
     }
-    None
+    oled
 }
 
 /// Rows a caption takes across the top of a QR screen: its line in the small face and a

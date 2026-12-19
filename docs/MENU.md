@@ -138,17 +138,31 @@ subtracting change. For a consolidation that sends nothing outside the wallet,
 it uses the total input value. A 1,000 sat fee on 100,000 sat of inputs returned
 as 99,000 sat of change is 1%.
 
-The review shows whole percentages rounded down. The warning and cap use the
-exact ratio. A fee just over 5% shows `5% HIGH` on Q1 and `(5%) HIGH` on the
-mono boards. A fee just over 10% exceeds the default cap. **No cap** keeps the warning. If a foreign input cannot be priced,
-the screen says `Fee UNKNOWN` and the percentage cap cannot be checked.
+The review rounds the fee share up to the next hundredth of a percent.
+The warning and cap use the exact ratio. A fee just over 5% triggers a
+warning. A fee just over 10% exceeds the default cap. **No cap** keeps the
+warning. If a foreign input cannot be priced, the screen says the fee is
+unknown and the percentage cap cannot be checked.
 
-The Q1 first shows **Sending**, **Change** and **Fee** with the values on the
-right. Output numbers start at one and continue across pages. Warnings are
-orange and always explained in text.
+On Q1 a small payment opens with its outputs. More than two outputs,
+a high or unknown fee, or extra details like timelocks bring up an overview
+first. Each output page shows up to two complete destinations, numbered
+from one, with their amounts and **PAY** or **CHANGE** labels. Each unusual
+change path gets its own warning immediately after that pair.
 
-Confirm scrolls to the bottom of a page, then advances to the next page.
-Only the last page offers **sign**. Cancel on any page declines the entire request.
+**Enter**, Down or Right moves forward. Up or Left goes back, including
+across output groups. Only a fresh **Enter** on **Sign transaction?**
+approves. This page repeats the amount, fee, change and input count. For
+a simple payment or single consolidation it also repeats the destination
+when it fits in two lines. Warnings take priority there.
+
+On Mk3, Mk4 and Mk5, the first page shows the amount, fee and input and
+output counts. Each detail, destination and unusual change path appears
+separately. Addresses and public keys longer than 48 characters span two
+pages in the same large type. The amount and output number repeat on both.
+The footer shows **1/2** or **2/2**. **5** goes back one page, including
+within an address. **8** or **✓** advances. Only a fresh **✓** on the
+final totals signs. **✗** declines the entire request from any page.
 
 ## Utils (stock: Advanced/Tools)
 
@@ -194,16 +208,46 @@ If either file is missing or a check fails, export again to working storage. Rem
 only copies you know are incomplete, using `Utils` → `Browse files`. Some exports
 are unsigned by design. Repeat an interrupted unsigned export before using it.
 
+## Preview the Mk screens
+
+Run `cargo screens --locked -- out/mk4 --board mk4` and open
+`out/mk4/index.html`. Use the selector or the left and right arrow keys
+to move between examples. Choose `mk3` or `mk5` for the other boards.
+The Mk3 backup has no BitCan shortcut. Mk4 and Mk5 use the same layouts.
+
+With Scramble keys enabled, find the digit in the grid and press the
+physical key in that position. The bottom centre digit maps to the key
+marked **0**. The grid stays fixed while you type or delete digits.
+Check it again for the second half of the PIN. “Keys as printed” means
+the current mapping matches the key labels.
+
+The PNGs contain the 128×64 OLED pixels. The viewer enlarges them, and
+`--scale 4` exports 512×256 copies. Use `--filter tx`, `--filter pin` or
+`--list` to narrow down the examples. These are host renders with synthetic
+data. Check physical readability, button timing and QR scanning on a device.
+
 ## Preview the Q1 screens
 
 From the workspace root, run `cargo screens --locked` to write 320×240 PNGs and an
 HTML index under `out/screens/`. Use `cargo screens --locked -- /tmp/q1` to choose
 another directory. Running the command again replaces the named previews.
 Use `cargo screens --locked -- --list` to list scenes or
-`cargo screens --locked -- --filter tx --scale 2` for enlarged transaction previews.
+`cargo screens --locked -- --filter tx --filter review --scale 2` for enlarged transaction previews.
 
-The previews cover PIN entry, the home grid, Settings, a sign-in question,
-an address QR and both ends of a scrolling transaction review. They use
+Use `cargo screens --locked -- --filter pin --filter login` to compare PIN entry
+with and without Scramble keys. With scrambling enabled, find the PIN digit in
+the lower row and press the physical key shown above it. Check the mapping
+again for the second half. It stays fixed while you type or delete digits in
+that half. “Keys as printed” means the current mapping matches the key labels.
+The same rows appear during the test login when enabling Scramble keys.
+
+Use `cargo screens --locked -- --filter grid --filter help-focus` to check the
+icon menus, sideways navigation and focus on Help. The Utils examples use
+the Q1 menu without games. The Derive example includes TSS wallets.
+
+The previews also cover both ends of a 24-word backup, approvals, note entry,
+address QR codes and every step of six Bitcoin transaction examples. The
+transaction previews use the same navigation loop as the Q1. They use
 the firmware's drawing functions and RGB565 palettes with fixed sample data.
 The example addresses have invalid checksums. The tool runs entirely on the
 host and does not read any wallet or device data.

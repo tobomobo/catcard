@@ -742,15 +742,16 @@ impl<'a> ScrollView<'a> {
         self.off = off.min(self.max_off());
     }
 
-    /// Whether line `i` is drawn at the current scroll: always in a document, which
-    /// scrolls by the pixel and slides its lines in and out at the edges; in a menu only
-    /// when the whole of its text is in the window.
+    /// Menus and secret rows must be completely visible. A clipped
+    /// recovery word can look like a different word. Leave room for a
+    /// full scroll step so every hidden row can be reached.
     ///
     /// Half a menu row is not a row. Cut off at the foot of the window -- over the help
     /// strip, under the last whole row -- it read as a row of its own whose name had been
     /// garbled, or as part of the strip. The scrollbar already says there is more.
     fn shows(&self, i: usize) -> bool {
-        if !self.is_menu() {
+        let secret = self.lines[i].style == Style::Secret && self.height >= 2 * self.line_step();
+        if !self.is_menu() && !secret {
             return true;
         }
         let lh = self.fonts.face(self.lines[i].size).line_height();
@@ -1076,6 +1077,11 @@ fn draw_chevron<C: Canvas + ?Sized>(c: &mut C, x: usize, y: usize, side: usize, 
 
 /// Draw the whole view onto `canvas`.
 pub fn render<C: Canvas + ?Sized>(canvas: &mut C, view: &ScrollView<'_>) {
+    render_with_focus(canvas, view, true);
+}
+
+/// Moving focus to Help hides the highlight without moving the cursor or the view.
+pub fn render_with_focus<C: Canvas + ?Sized>(canvas: &mut C, view: &ScrollView<'_>, focused: bool) {
     canvas.clear();
     let (w, h) = (canvas.width(), view.height);
     let fonts = &view.fonts;
@@ -1107,7 +1113,7 @@ pub fn render<C: Canvas + ?Sized>(canvas: &mut C, view: &ScrollView<'_>) {
             continue;
         }
 
-        let selected = view.cursor == Some(i);
+        let selected = focused && view.cursor == Some(i);
         let ink = if selected {
             PAPER
         } else if vl.style == Style::Warning && fonts.colour {
@@ -1251,12 +1257,14 @@ pub fn render<C: Canvas + ?Sized>(canvas: &mut C, view: &ScrollView<'_>) {
         }
 
         // Sensitive-line marker: a ragged strip in the right gutter over the line's height,
-        // never reaching the text. Same geometry and per-row lengths as the pager's.
+        // never reaching the text. Same per-row variation as the pager.
         if let (Style::Secret, Some(sc)) = (vl.style, view.scramble) {
             let text_right = tx + width_of(face, vl.text);
             let space = face.advance(b' ');
             let right_end = arrow_x.saturating_sub(space);
-            let room = right_end.saturating_sub(text_right + space).min(31);
+            // Keep the continuous warning strip beside both word columns.
+            let cap = 14;
+            let room = right_end.saturating_sub(text_right + space).min(cap);
             // Carry the strip through the inter-line gap when the next line is also
             // secret, so the ragged bar is continuous down a block of words rather than
             // broken by a blank row between each.
@@ -2308,6 +2316,86 @@ mod tests {
         // A short selection clears the marquee.
         v.move_cursor(false);
         assert!(!v.needs_marquee());
+    }
+
+    #[test]
+    fn help_focus_hides_the_highlight_and_preserves_selection() {
+        let rows = [
+            Line::item("Login", 0),
+            Line::item("Display units", 1).aside("BTC"),
+        ];
+        let mut v = ScrollView::build(&rows, 320, 206, crate::q1::FONTS);
+        v.select(1);
+        let mut c = Gray320x240::new();
+        render_with_focus(&mut c, &v, false);
+        assert_eq!(c.get(0, v.line_step()), PAPER);
+        assert_eq!(v.selected(), Some(1));
+        render(&mut c, &v);
+        assert_eq!(c.get(0, v.line_step()), INK);
+    }
+
+    #[test]
+    fn every_mk_backup_word_is_reachable_whole_in_both_directions() {
+        for header in [
+            Line::title("Write 24 words"),
+            Line::body("Write 24 words").small().aside("1: BitCan"),
+        ] {
+            let mut rows = vec![header];
+            rows.extend([Line::body("12  abstract").secret(); 24]);
+            let mut view = ScrollView::build(&rows, 128, 64, crate::mk::FONTS);
+            assert!(view.shows(3));
+            for down in [true, false] {
+                let mut seen = [false; 24];
+                loop {
+                    for (n, visible) in seen.iter_mut().enumerate() {
+                        let top = view.top(n + 1);
+                        let whole = top >= view.off() && top + 14 <= view.off() + 64;
+                        assert_eq!(view.shows(n + 1), whole);
+                        *visible |= whole;
+                    }
+                    if (down && view.at_end()) || (!down && view.off() == 0) {
+                        break;
+                    }
+                    view.scroll(down, view.line_step());
+                }
+                assert!(seen.into_iter().all(|v| v));
+            }
+        }
+    }
+
+    #[test]
+    fn each_q1_backup_row_is_fully_visible_in_both_directions() {
+        let mut rows = vec![
+            Line::title("Write down 24 words"),
+            Line::body("1: show as BitCan").small(),
+        ];
+        for i in 0..12 {
+            if i == 6 {
+                rows.push(Line::divider());
+            }
+            rows.push(Line::body(" 1  abstract    7  together").secret());
+        }
+        let mut view = ScrollView::build(&rows, 320, 224, crate::q1::FONTS);
+        for down in [true, false] {
+            let mut seen = [false; 12];
+            loop {
+                for (n, visible) in seen.iter_mut().enumerate() {
+                    let i = n + 2 + usize::from(n >= 6);
+                    let top = view.top(i);
+                    let whole = top >= view.off()
+                        && top + crate::q1::FONTS.body.line_height() <= view.off() + 224;
+                    assert_eq!(view.shows(i), whole);
+                    *visible |= whole;
+                }
+                if (down && view.at_end()) || (!down && view.off() == 0) {
+                    break;
+                }
+                let old = view.off();
+                view.scroll(down, view.line_step());
+                assert_ne!(old, view.off());
+            }
+            assert!(seen.into_iter().all(|visible| visible));
+        }
     }
 
     #[test]

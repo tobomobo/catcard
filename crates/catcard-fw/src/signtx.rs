@@ -1763,17 +1763,116 @@ fn write_output(storage: Storage, path: &str, bytes: &[u8]) -> Result<(), &'stat
     menu::write_storage_file(storage, path, bytes)
 }
 
-/// Show what signing would authorise, a page of outputs at a time, and ask. True if the
-/// owner confirmed on the last page.
-///
-/// The fee and the destinations are the point of the screen, so they are what it leads
-/// with: how much leaves, to where, and what the miner takes. `fill` writes the outputs
-/// from a given index into a page and says how many it wrote; it is called once per page,
-/// so a transaction with a thousand outputs costs a thousand rows of screen and nothing
-/// else. The Sign key is offered on the last page only: the confirm key on any earlier
-/// page turns it, and cancel on any page refuses the whole transaction. Every output is
-/// therefore on a screen -- read to its end, since `scroll_choice` takes confirm only at
-/// the end of a page -- before the key that signs them all exists.
+/// Relative locks shown individually before counting the remainder.
+const MAX_RELATIVE_SHOWN: usize = 4;
+
+fn unknown_fee_note(summary: &psbtview::Summary, mut say: impl FnMut(Row)) {
+    use core::fmt::Write as _;
+    if !summary.fee_known {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(
+            line,
+            "{} input(s) unverified: fee cap not checked",
+            summary.unpriced
+        );
+        say(line);
+    }
+}
+
+/// Extra facts and warnings are identical on the Q1 and the OLEDs.
+fn review_notes(
+    psbt: &Psbt<'_>,
+    summary: &psbtview::Summary,
+    unlisted: usize,
+    mut say: impl FnMut(Row),
+) {
+    use core::fmt::Write as _;
+    // A computer's request signs only the keys it listed. Inputs this wallet could
+    // sign with another key are left alone, and the review says how many, so a
+    // transaction that comes back short of a signature is not a surprise.
+    if unlisted > 0 {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(line, "{unlisted} more of ours NOT signed: not asked for");
+        say(line);
+    }
+
+    // A bare P2PK input has no address to show, so the review says what it is.
+    // Source: hw-reference/firmware-features.md §3 (P2PK signable) [C]
+    if summary.p2pk_inputs > 0 {
+        let mut line = Row::new();
+        let _ = write!(line, "{} P2PK input(s)", summary.p2pk_inputs);
+        say(line);
+    }
+
+    // An opted-in transaction is signed under the unified message, which only the
+    // chain that implements that rule verifies. Said here because it is the one
+    // thing about this transaction the owner cannot see from the amounts: everything
+    // else on this screen reads the same either way.
+    #[cfg(feature = "multichain")]
+    if summary.opted_in {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(line, "OPT-IN sighash: fork only");
+        say(line);
+    }
+
+    // An unusual sighash type was already warned about on its own screen; the row
+    // here is so the review still says it once the warning is gone.
+    if summary.odd_total > 0 {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(line, "{} input(s) NOT SIGHASH_ALL", summary.odd_total);
+        say(line);
+    }
+
+    // Timelocks, only when set. An absolute lock the network will not enforce --
+    // every input final -- is said to be ineffective rather than left looking like
+    // a promise. Source: hw-reference/firmware-features.md §5 "Relative and absolute
+    // timelocks are surfaced"; help-and-warning-screens.md "odd-locktime" [C]
+    if let Some(lock) = timelock::absolute(psbt) {
+        let mut line = Row::new();
+        let _ = match lock.lock {
+            timelock::Absolute::Height(h) => write!(line, "Locktime: block {h}"),
+            timelock::Absolute::Time(t) => write!(line, "Locktime: unix time {t}"),
+        };
+        if !lock.effective {
+            line.warning = true;
+            let _ = write!(line, " (INEFFECTIVE)");
+        }
+        say(line);
+    }
+    let tx = psbt.unsigned_tx();
+    let mut relatives = 0usize;
+    for (input, lock) in timelock::relatives(&tx) {
+        relatives += 1;
+        if relatives > MAX_RELATIVE_SHOWN {
+            continue;
+        }
+        let mut line = Row::new();
+        let _ = match lock {
+            timelock::Relative::Blocks(b) => {
+                write!(line, "input {input}: wait {b} blocks")
+            }
+            timelock::Relative::Seconds(s) => write!(line, "input {input}: wait {s} s"),
+        };
+        say(line);
+    }
+    if relatives > MAX_RELATIVE_SHOWN {
+        let mut line = Row::new();
+        let _ = write!(
+            line,
+            "and {} more timelocked input(s)",
+            relatives - MAX_RELATIVE_SHOWN
+        );
+        say(line);
+    }
+}
+
+/// Display one complete destination on Mk, two on Q1. Retain the eight-output
+/// fetch window so that paging and rereading a nearby address do not repeatedly
+/// derive the same keys. Moving back across a boundary reloads that window.
 pub(crate) fn review(
     ui: &mut Ui<'_>,
     psbt: &Psbt<'_>,
@@ -1782,496 +1881,151 @@ pub(crate) fn review(
     unlisted: usize,
     fill: &mut dyn FnMut(usize, &mut [psbtview::Destination]) -> usize,
 ) -> bool {
-    let mut page = [psbtview::Destination::BLANK; PAGE];
-    let mut start = 0usize;
-    loop {
-        let got = fill(start, &mut page);
-        let mut shown = got;
-        let last = loop {
-            let last = start + shown >= summary.outputs;
-            // A page that filled nothing and is not the last would be an output nobody
-            // sees. Refuse rather than sign past it; `destinations_from` does not do this,
-            // but the rule is stated here so no caller can.
-            if shown == 0 && !last {
-                return false;
-            }
-            match review_page(
-                ui,
-                psbt,
-                summary,
-                signable,
-                unlisted,
-                &page[..shown],
-                start,
-                last,
-            ) {
-                Page::Answered(false) => return false,
-                Page::Answered(true) => break last,
-                // More text than a screen's document holds -- long keys, warnings under
-                // every output, a narrow panel. The same outputs, fewer to a page, until
-                // they fit; one that does not fit alone is not shown, so not signed.
-                Page::TooLong if shown > 1 => shown /= 2,
-                Page::TooLong => {
-                    crate::catlog!("sign: output {} does not fit a review page", start + 1);
-                    return false;
-                }
-            }
-        };
-        if last {
-            return true;
-        }
-        start += shown;
+    #[cfg(feature = "board-q1")]
+    use catcard_ui::canvas::Canvas;
+    use catcard_ui::keypad::{Event, KEYS, Key};
+    use catcard_ui::txreview::{self, Fee, Note, Output, Unusual};
+    use heapless::{String, Vec};
+
+    // Keep the text of the exceptional input rows in the same bounded heap
+    // used for a review on the OLED. A failed write must never remove a warning.
+    const NOTES: usize = 7 + MAX_RELATIVE_SHOWN;
+    let Some(mut rows) = crate::heap::room::<Vec<Row, NOTES>>().map(|r| r.fill(Vec::new())) else {
+        return false;
+    };
+    let mut lost = false;
+    unknown_fee_note(summary, |row| {
+        lost |= row.cut || rows.push(row).is_err();
+    });
+    review_notes(psbt, summary, unlisted, |row| {
+        lost |= row.cut || rows.push(row).is_err();
+    });
+    let mut notes = Vec::<Note, NOTES>::new();
+    for row in rows.iter() {
+        lost |= notes
+            .push(Note {
+                text: row.as_str(),
+                warning: row.warning,
+            })
+            .is_err();
     }
-}
-
-/// How a page of the review ended.
-enum Page {
-    /// The owner answered: true for the confirm key on a page read to its end.
-    Answered(bool),
-    /// The page did not fit the screen's document and was not shown.
-    TooLong,
-}
-
-/// One page of the review: the totals and warnings on the first, the outputs from
-/// `start`, and on the last page the Sign key.
-#[allow(clippy::too_many_arguments)]
-fn review_page(
-    ui: &mut Ui<'_>,
-    psbt: &Psbt<'_>,
-    summary: &psbtview::Summary,
-    signable: usize,
-    unlisted: usize,
-    shown: &[psbtview::Destination],
-    start: usize,
-    last: bool,
-) -> Page {
-    use catcard_ui::scroll::{Line, ScrollView};
-    use core::fmt::Write as _;
-
-    /// Lines a page can hold: the totals and their warnings, the change, the timelocks, up
-    /// to three per output (the amount, the address or key, and a change warning), the
-    /// page note, the totals again under the last of several pages, and the key hint.
-    const LINES: usize = 19 + MAX_RELATIVE_SHOWN + 3 * PAGE;
-    /// Relative locks named on the first page before the rest are only counted.
-    const MAX_RELATIVE_SHOWN: usize = 4;
-    type Text = Row;
-
-    // Three kilobytes of text: in a heap block, not on the stack under the signing flow.
-    // No room is a review that cannot be shown, and what is not shown is not signed.
-    let Some(mut held) =
-        crate::heap::room::<heapless::Vec<Text, LINES>>().map(|r| r.fill(heapless::Vec::new()))
-    else {
-        crate::catlog!("sign: no memory for the review page");
-        return Page::Answered(false);
-    };
-    let texts = &mut *held;
-    let mut styles: heapless::Vec<Style, LINES> = heapless::Vec::new();
-    // A line with no room is a page that cannot be shown whole, and is not shown.
-    let lost = core::cell::Cell::new(false);
-    let say = |texts: &mut heapless::Vec<Text, LINES>,
-               styles: &mut heapless::Vec<Style, LINES>,
-               text: Text,
-               style: Style| {
-        if text.cut || texts.push(text).is_err() || styles.push(style).is_err() {
-            lost.set(true);
-        }
-    };
-    let styles = &mut styles;
-
-    // The colour panel lays the page out to be scanned: the amount sent is the headline,
-    // read first, on its own line under a label; every other figure is a row with its
-    // name in grey at the left and the figure at the right, so the eye runs down one
-    // column of names and one of numbers. The one-bit panels have no width for two
-    // columns and keep each fact on one line of text.
-    let colour = display::FONTS.colour;
-
-    // Every output back to this wallet -- a consolidation -- sends nothing, and the
-    // headline says where the coins go instead of leading with a zero.
-    let (moved, moved_sats) = if summary.outputs > 0 && summary.change_outputs == summary.outputs {
-        (
-            if colour {
-                "Back to this wallet"
-            } else {
-                "To self"
-            },
-            summary.change,
-        )
+    let mut amount = String::<AMOUNT_LEN>::new();
+    let mut change = String::<AMOUNT_LEN>::new();
+    btc(
+        if summary.change_outputs == summary.outputs {
+            summary.change
+        } else {
+            summary.sending
+        },
+        &mut amount,
+    );
+    btc(summary.change, &mut change);
+    let mut cost = String::<AMOUNT_LEN>::new();
+    let mut share = String::<32>::new();
+    let fee = if summary.fee_known {
+        btc(summary.fee, &mut cost);
+        let base = if summary.sending == 0 {
+            summary.total_in
+        } else {
+            summary.sending
+        };
+        lost |= fee_share(summary.fee, base, summary.fee_percent, &mut share).is_err();
+        Some(Fee {
+            amount: &cost,
+            share: &share,
+            high: summary.fee_warn,
+        })
     } else {
-        ("Sending", summary.sending)
+        None
     };
-
-    if start == 0 {
-        let mut amount = heapless::String::<AMOUNT_LEN>::new();
-        btc(moved_sats, &mut amount);
-        let mut line = Text::new();
-        if colour {
-            let _ = write!(line, "{moved}");
-            say(texts, styles, line, Style::Label);
-            let mut line = Text::new();
-            let _ = write!(line, "{amount}");
-            say(texts, styles, line, Style::Headline);
-        } else {
-            let _ = write!(line, "{moved} {amount}");
-            say(texts, styles, line, Style::Body);
-        }
-
-        // The fee, or that there is none to state. A foreign input priced on the host's
-        // word alone -- a coinjoin's -- leaves the fee unknown, and "unknown" is what
-        // the screen says: not zero, and not the host's figure. Stock words it the same
-        // way. Source: hw-reference/firmware-features.md §5 "Coinjoin / foreign inputs
-        // supported (fee shown as unknown, with warnings)" [C]
-        let mut line = Text::new();
-        let style = fee_line(summary, colour, &mut line);
-        say(texts, styles, line, style);
-        if !summary.fee_known {
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(
-                line,
-                "{} input(s) unverified: fee cap not checked",
-                summary.unpriced
-            );
-            say(texts, styles, line, Style::SmallWrap);
-        }
-
-        let mut line = Text::new();
-        if colour {
-            let _ = write!(line, "Inputs");
-            let at = line.len();
-            let _ = write!(line, "{} of {} ours", signable, summary.inputs);
-            let style = Style::Pair {
-                at,
-                small: true,
-                muted: false,
-            };
-            say(texts, styles, line, style);
-        } else {
-            let _ = write!(line, "{} of {} inputs ours", signable, summary.inputs);
-            say(texts, styles, line, Style::Small);
-        }
-
-        // What comes back, beside what leaves: change sits wherever the host put it among
-        // the outputs, perhaps pages on, so its total is said up here with the rest.
-        let mut line = Text::new();
-        if let Some(style) = change_line(summary, colour, &mut line) {
-            say(texts, styles, line, style);
-        }
-
-        // A computer's request signs only the keys it listed. Inputs this wallet could
-        // sign with another key are left alone, and the review says how many, so a
-        // transaction that comes back short of a signature is not a surprise.
-        if unlisted > 0 {
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(line, "{unlisted} more of ours NOT signed: not asked for");
-            say(texts, styles, line, Style::SmallWrap);
-        }
-
-        // A bare P2PK input has no address to show, so the review says what it is.
-        // Source: hw-reference/firmware-features.md §3 (P2PK signable) [C]
-        if summary.p2pk_inputs > 0 {
-            let mut line = Text::new();
-            let _ = write!(line, "{} P2PK input(s)", summary.p2pk_inputs);
-            say(texts, styles, line, Style::Small);
-        }
-
-        // An opted-in transaction is signed under the unified message, which only the
-        // chain that implements that rule verifies. Said here because it is the one
-        // thing about this transaction the owner cannot see from the amounts: everything
-        // else on this screen reads the same either way.
-        #[cfg(feature = "multichain")]
-        if summary.opted_in {
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(line, "OPT-IN sighash: fork only");
-            say(texts, styles, line, Style::Small);
-        }
-
-        // An unusual sighash type was already warned about on its own screen; the row
-        // here is so the review still says it once the warning is gone.
-        if summary.odd_total > 0 {
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(line, "{} input(s) NOT SIGHASH_ALL", summary.odd_total);
-            say(texts, styles, line, Style::Small);
-        }
-
-        // Timelocks, only when set. An absolute lock the network will not enforce --
-        // every input final -- is said to be ineffective rather than left looking like
-        // a promise. Source: hw-reference/firmware-features.md §5 "Relative and absolute
-        // timelocks are surfaced"; help-and-warning-screens.md "odd-locktime" [C]
-        if let Some(lock) = timelock::absolute(psbt) {
-            let mut line = Text::new();
-            let _ = match lock.lock {
-                timelock::Absolute::Height(h) => write!(line, "Locktime: block {h}"),
-                timelock::Absolute::Time(t) => write!(line, "Locktime: unix time {t}"),
-            };
-            if !lock.effective {
-                line.warning = true;
-                let _ = write!(line, " (INEFFECTIVE)");
-            }
-            say(texts, styles, line, Style::SmallWrap);
-        }
-        let tx = psbt.unsigned_tx();
-        let mut relatives = 0usize;
-        for (input, lock) in timelock::relatives(&tx) {
-            relatives += 1;
-            if relatives > MAX_RELATIVE_SHOWN {
-                continue;
-            }
-            let mut line = Text::new();
-            let _ = match lock {
-                timelock::Relative::Blocks(b) => {
-                    write!(line, "input {input}: wait {b} blocks")
-                }
-                timelock::Relative::Seconds(s) => write!(line, "input {input}: wait {s} s"),
-            };
-            say(texts, styles, line, Style::Small);
-        }
-        if relatives > MAX_RELATIVE_SHOWN {
-            let mut line = Text::new();
-            let _ = write!(
-                line,
-                "and {} more timelocked input(s)",
-                relatives - MAX_RELATIVE_SHOWN
-            );
-            say(texts, styles, line, Style::Small);
-        }
+    if lost {
+        return false;
     }
-
-    // Where the outputs start, for the rule above them. Look only: every line is the same
-    // text, in the same order, either way.
-    let outputs_from = texts.len();
-
-    // Where this page sits, when it does not hold every output: more than a page of them,
-    // or fewer that `review` had to split because they did not fit one.
-    // On the colour panel it names the list under it the way "Sending" names the figure
-    // under that: small and grey, a heading rather than a line of the transaction.
-    if start > 0 || !last {
-        let mut line = Text::new();
-        let _ = write!(
-            line,
-            "{} {}-{} of {}",
-            if colour { "Outputs" } else { "outputs" },
-            start + 1,
-            start + shown.len(),
-            summary.outputs
-        );
-        say(
-            texts,
-            styles,
-            line,
-            if colour { Style::Label } else { Style::Small },
-        );
-    }
-
-    for d in shown {
-        let mut amount = heapless::String::<AMOUNT_LEN>::new();
+    let totals = txreview::Summary {
+        amount: &amount,
+        change: &change,
+        inputs: summary.inputs,
+        signing: signable,
+        outputs: summary.outputs,
+        change_outputs: summary.change_outputs,
+        fee,
+    };
+    let mut window = [psbtview::Destination::BLANK; PAGE];
+    let mut loaded = None;
+    let load = |i: usize| {
+        let start = i / PAGE * PAGE;
+        if loaded != Some(start) {
+            let count = fill(start, &mut window);
+            if count != (summary.outputs - start).min(PAGE) {
+                return None;
+            }
+            loaded = Some(start);
+        }
+        let d = &window[i - start];
+        if d.index != i || d.address_len > d.address.len() || d.address().len() != d.address_len {
+            return None;
+        }
+        let mut amount = String::new();
         btc(d.amount, &mut amount);
-        let mut line = Text::new();
-        let _ = match (colour, d.change) {
-            (true, true) => write!(line, "Change"),
-            (true, false) => write!(line, "To"),
-            (false, true) => write!(line, "change "),
-            (false, false) => write!(line, "to "),
+        let unusual = if let Some(why) = d.unusual {
+            let mut path = String::new();
+            d.write_path(&mut path).ok()?;
+            Some(Unusual {
+                path,
+                reason: why.text(),
+            })
+        } else {
+            None
         };
-        // Numbered where there are several, so a reader paging through twenty outputs
-        // that all start "To" knows which one they are on, and can find it in the
-        // wallet that made the transaction. The one-bit panels have no width for it.
-        if colour && summary.outputs > 1 {
-            let _ = write!(line, " #{}", d.index + 1);
-        }
-        let at = line.len();
-        let _ = write!(
-            line,
-            "{}{}",
+        Some(Output {
             amount,
-            // A P2PK output has no address; the line names the form and the next line
-            // carries the key.
-            if d.p2pk {
-                " P2PK"
-            } else if d.address_len == 0 {
-                " (no address)"
-            } else {
-                ""
+            address: String::try_from(d.address()).ok()?,
+            change: d.change,
+            p2pk: d.p2pk,
+            unusual,
+        })
+    };
+    #[cfg(not(feature = "board-q1"))]
+    use txreview::mk::review as run;
+    #[cfg(feature = "board-q1")]
+    use txreview::review as run;
+    run(&totals, &notes, load, |screen| {
+        let mut drawn = false;
+        display::draw_with(ui.panel, &txreview::PALETTE, |c| {
+            #[cfg(feature = "board-q1")]
+            {
+                drawn = screen.draw(c).is_ok();
             }
-        );
-        // On the colour panel each output is headed by a row: where it goes on the left,
-        // small and grey, and how much on the right a size up, so a column of outputs
-        // reads as a column of amounts. Change, which comes back to this wallet, is in
-        // grey, so what leaves it is what stands out. The one-bit panels have no size to
-        // spare.
-        let style = if colour {
-            Style::Output {
-                at,
-                muted: d.change,
+            #[cfg(not(feature = "board-q1"))]
+            {
+                drawn = txreview::mk::draw(c, screen).is_ok();
             }
-        } else {
-            Style::Small
-        };
-        say(texts, styles, line, style);
-        if d.address_len > 0 {
-            let mut line = Text::new();
-            // In blocks of four where there is the width for them, the way the address's
-            // QR screen shows it: what a person compares against their wallet is easier
-            // to keep their place in that way. Too long to block within the line's room,
-            // it is shown whole rather than cut short.
-            if !(colour && blocked(d.address(), &mut line.text)) {
-                line.clear();
-                let _ = write!(line, "{}", d.address());
+            if !drawn {
+                c.clear();
             }
-            let style = if colour {
-                Style::Address { muted: d.change }
-            } else {
-                Style::SmallWrap
-            };
-            say(texts, styles, line, style);
+        });
+        if !drawn {
+            return None;
         }
-        // Stock's suspicious-change warning: proven change, on a path no wallet would
-        // choose. Said with the path, so the owner can see for themselves; not a
-        // refusal. Source: hw-reference/firmware-features.md §5 "suspicious change" [C]
-        if let Some(why) = d.unusual {
-            // A path is up to `MAX_STEPS` levels of up to twelve characters each, longer
-            // than a row: written whole here, then shared out over as many rows as it
-            // takes, which the screen wraps as it would one long row.
-            let mut long = heapless::String::<WARNING_LEN>::new();
-            let written = write!(long, "unusual change path ")
-                .and_then(|()| d.write_path(&mut long))
-                .and_then(|()| write!(long, ": {}", why.text()));
-            if written.is_err() {
-                lost.set(true);
+        menu::wait_for_release(ui);
+        let mut events = [Event::Pressed(Key::Cancel); KEYS];
+        let mut keys = Vec::<Key, { KEYS + 1 }>::new();
+        loop {
+            let _ = crate::usbtask::pump();
+            crate::pinentry::pressed_keys(ui.pad, ui.matrix, ui.drbg, &mut events, &mut keys);
+            if keys.contains(&Key::Cancel) {
+                return Some(Key::Cancel);
             }
-            let mut rest = long.as_str();
-            while !rest.is_empty() {
-                let mut line = Text::new();
-                let take = row_break(rest, line.text.capacity());
-                let _ = line.write_str(&rest[..take]);
-                say(texts, styles, line, Style::Warn);
-                rest = &rest[take..];
+            if let [key @ (Key::Confirm | Key::Digit(5 | 7 | 8 | 9))] = keys.as_slice() {
+                return Some(*key);
             }
+            display::idle(ui.panel);
         }
-    }
-
-    // The totals again where the Sign key is, when they are pages back: the last thing
-    // read before signing is what the whole transaction does, not its last output.
-    let totals_from = texts.len();
-    let totals_again = last && start > 0;
-    // Set as they were on the first page, so they read as the same figures.
-    if totals_again {
-        let mut amount = heapless::String::<AMOUNT_LEN>::new();
-        btc(moved_sats, &mut amount);
-        let mut line = Text::new();
-        if colour {
-            let _ = write!(line, "{moved}");
-            say(texts, styles, line, Style::Label);
-            let mut line = Text::new();
-            let _ = write!(line, "{amount}");
-            say(texts, styles, line, Style::Headline);
-        } else {
-            let _ = write!(line, "{moved} {amount}");
-            say(texts, styles, line, Style::Body);
-        }
-        let mut line = Text::new();
-        let style = fee_line(summary, colour, &mut line);
-        say(texts, styles, line, style);
-        let mut line = Text::new();
-        if let Some(style) = change_line(summary, colour, &mut line) {
-            say(texts, styles, line, style);
-        }
-    }
-
-    // What the two keys do. The Q1 says it in the foot `scroll_choice_with_hint` pins under the
-    // document; the one-bit panels have no foot, so it is the document's last line.
-    let (accept, reject) = (if last { "sign" } else { "next page" }, "cancel");
-    if !cfg!(feature = "board-q1") {
-        let mut line = Text::new();
-        let _ = write!(
-            line,
-            "{} {accept}   {} {reject}",
-            display::CONFIRM_KEY,
-            display::CANCEL_KEY
-        );
-        say(texts, styles, line, Style::Keys);
-    }
-
-    // The title, a rule before the outputs and before the totals again, and air between
-    // one output and the next.
-    let mut doc: heapless::Vec<Line, { LINES + 3 + PAGE }> = heapless::Vec::new();
-    let _ = doc.push(Line::title("Sign transaction"));
-    let mut outputs_set = 0usize;
-    for (i, (text, style)) in texts.iter().zip(styles.iter()).enumerate() {
-        // The totals above, the outputs below: a rule between, where there are both; and
-        // one over the totals repeated at the end.
-        if (i == outputs_from && i > 0) || (totals_again && i == totals_from) {
-            lost.set(lost.get() || doc.push(Line::divider()).is_err());
-        }
-        // Each output's block -- row, address, any warning -- apart from the one above,
-        // so twenty of them down a page read as twenty and not as one column of text.
-        if let Style::Output { .. } = style {
-            if outputs_set > 0 {
-                lost.set(lost.get() || doc.push(Line::space()).is_err());
-            }
-            outputs_set += 1;
-        }
-        // Every row may wrap. A row too wide for the panel is otherwise cut at its right
-        // edge -- an amount's last digits, or "HIGH" after a fee -- and still counts as
-        // shown; wrapped, a word wider than the row is split rather than lost.
-        let l = Line::body(text.as_str()).wrapped();
-        let row = match *style {
-            Style::Label => l.small().muted(),
-            Style::Headline => l.large(),
-            Style::Body => l,
-            Style::Small => l.small(),
-            Style::SmallWrap => l.small().wrapped(),
-            Style::Pair { at, small, muted } => {
-                let (label, value) = text.as_str().split_at(at);
-                let l = Line::body(label).aside(value);
-                match (small, muted) {
-                    (true, true) => l.small().muted(),
-                    (true, false) => l.small(),
-                    (false, true) => l.muted(),
-                    (false, false) => l,
-                }
-            }
-            Style::Output { at, muted } => {
-                let (label, value) = text.as_str().split_at(at);
-                let l = Line::body(label).aside(value).small_label();
-                if muted { l.muted() } else { l }
-            }
-            // Behind the value bar, which ties it to the row above. Its indent costs
-            // the line a few characters, which in blocks of four only moves where the
-            // line breaks between blocks.
-            Style::Address { muted } => {
-                let l = l.small().wrapped().value();
-                if muted { l.muted() } else { l }
-            }
-            // Under the output it is about, behind the same bar, in the accent: proven
-            // change, but somewhere the owner's wallet will not look.
-            Style::Warn if colour => l.small().wrapped().value().warning(),
-            Style::Warn => l.small().wrapped(),
-            // Instructions, not part of the transaction.
-            Style::Keys => l.small().centered().muted(),
-        };
-        let row = if text.warning && colour {
-            row.warning()
-        } else {
-            row
-        };
-        lost.set(lost.get() || doc.push(row).is_err());
-    }
-
-    let mut view = ScrollView::build(&doc, display::SCREEN_W, display::SCREEN_H, display::FONTS);
-    // Every line, or none: a page short of its end would scroll to what looks like its end
-    // and offer the key that signs what was cut off.
-    if lost.get() || !view.whole() {
-        return Page::TooLong;
-    }
-    Page::Answered(menu::scroll_choice_with_hint(ui, &mut view, accept))
+    })
 }
 
 /// A row of the review's text, which remembers whether anything written to it was cut
-/// off: a row short of its end is a page that cannot be shown whole. Long enough for a
-/// 66-character public key in blocks of four.
+/// off. A cut warning must prevent approval.
 struct Row {
     text: heapless::String<88>,
     cut: bool,
@@ -2290,20 +2044,6 @@ impl Row {
     fn as_str(&self) -> &str {
         self.text.as_str()
     }
-
-    fn len(&self) -> usize {
-        self.text.len()
-    }
-
-    fn push(&mut self, c: char) -> core::fmt::Result {
-        core::fmt::Write::write_char(self, c)
-    }
-
-    fn clear(&mut self) {
-        self.text.clear();
-        self.cut = false;
-        self.warning = false;
-    }
 }
 
 impl core::fmt::Write for Row {
@@ -2315,148 +2055,6 @@ impl core::fmt::Write for Row {
         }
         Ok(())
     }
-}
-
-/// The unusual-change warning at its longest: "unusual change path ", a path of
-/// `signer::MAX_STEPS` levels at up to twelve characters each ("/2147483647h") after its
-/// "m", ": ", and the longest reason with room to spare.
-const WARNING_LEN: usize = 20 + 1 + 12 * signer::MAX_STEPS + 2 + 24;
-
-/// Bytes of `text` for one row of at most `cap` bytes: up to and including the last '/'
-/// or ' ' that fits, so a path breaks between its levels, or `cap` when none does. `text`
-/// is ASCII, so every index is a character boundary.
-fn row_break(text: &str, cap: usize) -> usize {
-    if text.len() <= cap {
-        return text.len();
-    }
-    text.as_bytes()[..cap]
-        .iter()
-        .rposition(|&b| b == b'/' || b == b' ')
-        .map_or(cap, |i| i + 1)
-}
-
-/// How a line of the transaction review is set.
-#[derive(Copy, Clone)]
-enum Style {
-    /// Names the line under it: small, in the secondary ink.
-    Label,
-    /// The amount being sent, in the largest face the panel has.
-    Headline,
-    Body,
-    Small,
-    /// Small, and wrapped where it is longer than the line.
-    SmallWrap,
-    /// A label and its value on one row, the value at the right: the text's first `at`
-    /// bytes are the label. Small or body face; muted for what is not news.
-    Pair {
-        at: usize,
-        small: bool,
-        muted: bool,
-    },
-    /// An output's row on the colour panel: where it goes, the first `at` bytes, small and
-    /// grey at the left; the amount at the right in the body face. Muted for change.
-    Output {
-        at: usize,
-        muted: bool,
-    },
-    /// A warning about the output above, wrapped: in the accent and behind the output's
-    /// bar on the colour panel.
-    Warn,
-    /// An output's address or key under its row, wrapped behind the value bar.
-    Address {
-        muted: bool,
-    },
-    /// What the keys do, on a panel with no foot to say it in.
-    Keys,
-}
-
-/// `text` in blocks of four characters with a space between, into `out`. False, with
-/// `out` part-written, if the blocked text is longer than `out` holds.
-fn blocked<const N: usize>(text: &str, out: &mut heapless::String<N>) -> bool {
-    let len = text.len() + text.len().saturating_sub(1) / 4;
-    if len > N || !text.is_ascii() {
-        return false;
-    }
-    for (i, ch) in text.chars().enumerate() {
-        if i > 0 && i % 4 == 0 && out.push(' ').is_err() {
-            return false;
-        }
-        if out.push(ch).is_err() {
-            return false;
-        }
-    }
-    true
-}
-
-/// The fee line of the review, into `line`, and how it is set.
-///
-/// Known, it is the amount and its share, with HIGH past the policy's warning level; on
-/// the colour panel a label and value a size down, so the headline above it stands out by
-/// everything round it being smaller. Unknown, it says so in the body face: a warning,
-/// which the caller follows with why.
-fn fee_line(summary: &psbtview::Summary, colour: bool, line: &mut Row) -> Style {
-    use core::fmt::Write as _;
-    line.warning = !summary.fee_known || summary.fee_warn;
-    if !summary.fee_known {
-        let _ = write!(line, "Fee UNKNOWN");
-        return Style::Body;
-    }
-    let mut amount = heapless::String::<AMOUNT_LEN>::new();
-    btc(summary.fee, &mut amount);
-    let _ = write!(line, "Fee");
-    let at = line.len();
-    if !colour {
-        let _ = line.push(' ');
-    }
-    let _ = write!(line, "{amount} (");
-    // A consolidation sends nothing, and its share is of what it moves: the inputs, as
-    // `psbtview::summarise` measured it.
-    let base = if summary.sending == 0 {
-        summary.total_in
-    } else {
-        summary.sending
-    };
-    let _ = fee_share(summary.fee, base, summary.fee_percent, line);
-    let _ = write!(line, "){}", if summary.fee_warn { " HIGH" } else { "" });
-    if colour {
-        Style::Pair {
-            at,
-            small: true,
-            muted: false,
-        }
-    } else {
-        Style::Body
-    }
-}
-
-/// The change line of the review, into `line`, and how it is set; `None`, with nothing
-/// written, when there is no change beside an amount sent.
-///
-/// Change sits wherever the host put it among the outputs, perhaps pages on, so its
-/// total is said with the other totals. A consolidation is all change, and its headline
-/// already says so.
-fn change_line(summary: &psbtview::Summary, colour: bool, line: &mut Row) -> Option<Style> {
-    use core::fmt::Write as _;
-    if summary.change_outputs == 0 || summary.sending == 0 {
-        return None;
-    }
-    let mut amount = heapless::String::<AMOUNT_LEN>::new();
-    btc(summary.change, &mut amount);
-    if !colour {
-        let _ = write!(line, "change {amount}");
-        return Some(Style::Small);
-    }
-    let _ = write!(line, "Change");
-    if summary.change_outputs > 1 {
-        let _ = write!(line, " ({} outputs)", summary.change_outputs);
-    }
-    let at = line.len();
-    let _ = write!(line, "{amount}");
-    Some(Style::Pair {
-        at,
-        small: true,
-        muted: true,
-    })
 }
 
 /// The fee as a share of `base` -- what is sent, or for a consolidation what is moved --

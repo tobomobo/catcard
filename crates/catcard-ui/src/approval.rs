@@ -122,7 +122,6 @@ pub fn draw<C: Canvas + ?Sized>(c: &mut C, fonts: &Fonts<'_>, a: &Approval<'_>) 
         c.fill_rect(fonts.margin, y, w.saturating_sub(2 * fonts.margin), 1, RULE);
         y += 1;
     }
-    y += space;
     // The words win over the picture: it is drawn only if all of them still fit under it.
     // A picture is the page's look; the small print is what the owner is agreeing to.
     let words = {
@@ -138,12 +137,30 @@ pub fn draw<C: Canvas + ?Sized>(c: &mut C, fonts: &Fonts<'_>, a: &Approval<'_>) 
             .sum();
         main + small
     };
+    // Laid out by its inked rows, not its canvas: a picture's clear border is air the
+    // page already has. The air either side of it is the page's usual space where there is
+    // room for that, and closes up to half of it where there is not, so a page with a
+    // long question keeps its picture rather than losing it for want of a few rows.
+    let mut drawn = false;
     if let Some(art) = a.art {
-        let (aw, ah) = (art.width as usize, art.height as usize);
-        if y + ah + space + words <= limit {
-            draw_indexed(c, art, w.saturating_sub(aw) / 2, y);
-            y += ah + space;
+        let (top, bottom) = inked_rows(art);
+        let inked = bottom - top;
+        let slack = limit.saturating_sub(y + inked + words);
+        let air = (slack / 2).min(space);
+        if inked > 0 && air >= space / 2 {
+            let aw = art.width as usize;
+            draw_indexed(
+                c,
+                art,
+                w.saturating_sub(aw) / 2,
+                (y + air).saturating_sub(top),
+            );
+            y += air + inked + air;
+            drawn = true;
         }
+    }
+    if !drawn {
+        y += space;
     }
     if !a.main.is_empty() {
         y = block(c, fonts.body, 2, fonts.small, fonts, a.main, y, limit, INK) + space / 2;
@@ -164,6 +181,19 @@ pub fn draw<C: Canvas + ?Sized>(c: &mut C, fonts: &Fonts<'_>, a: &Approval<'_>) 
     }
 
     draw_answers(c, fonts, keys_y, a.yes, a.no);
+}
+
+/// The first row of `art` with anything drawn in it, and the row after its last: where the
+/// picture is, inside the clear border it was drawn with. `(0, 0)` for a blank one.
+fn inked_rows(art: &Indexed) -> (usize, usize) {
+    let (mut top, mut bottom) = (usize::MAX, 0);
+    let _ = crate::art::indexed::decode(art, |_, y, index| {
+        if index != 0 {
+            top = top.min(y);
+            bottom = bottom.max(y + 1);
+        }
+    });
+    if bottom == 0 { (0, 0) } else { (top, bottom) }
 }
 
 /// How many rows [`draw_answers`] takes at the foot of a page.
@@ -334,9 +364,17 @@ mod tests {
                 .count()
         };
         assert!(art_pixels(&["Asked once."]) > 0, "room for both");
+        // The page as the firmware asks it: the air round the picture closes up, and
+        // both fit.
+        let asked = [
+            "Never your seed or keys; these bytes are not used for any wallet.",
+            "Asked once while this computer stays paired.",
+        ];
+        assert!(art_pixels(&asked) > 0, "the picture went from the RNG page");
         let long = [
             "Never your seed or keys; these bytes are not used for any wallet.",
             "Asked once while this computer stays paired.",
+            "Refused, nothing is sent until it pairs again.",
         ];
         assert_eq!(art_pixels(&long), 0, "the picture stayed and a line went");
     }

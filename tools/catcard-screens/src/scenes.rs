@@ -11,7 +11,8 @@ use catcard_ui::art::{chainicons, menuicons, tibane};
 use catcard_ui::field::{self, Field, Skin};
 use catcard_ui::grid::{self, CELLS, Cell, ROWS};
 use catcard_ui::pinpage::{self, PinPage};
-use catcard_ui::q1::{self, CANCEL, CONFIRM};
+use catcard_ui::q1::{CANCEL, CONFIRM, grid_icon};
+use catcard_ui::scramble::Layout as KeyLayout;
 use catcard_ui::scroll::{Line, ScrollView};
 use catcard_ui::statusbar::{Charge, Power, Status};
 use catcard_ui::theme::PAGE;
@@ -56,9 +57,39 @@ pub const ALL: &[Scene] = &[
         render: utils_grid,
     },
     Scene {
+        name: "utils-grid-mid",
+        about: "Tools with both edges visible",
+        render: || grid(&STATUS, UTILS, 6, Strip::Shown),
+    },
+    Scene {
+        name: "utils-grid-end",
+        about: "Final tools column with a two-line label",
+        render: || grid(&STATUS, UTILS, 11, Strip::Shown),
+    },
+    Scene {
+        name: "sign-grid",
+        about: "Signing sources with a second page",
+        render: || grid(&STATUS, SIGN, 2, Strip::Shown),
+    },
+    Scene {
+        name: "sign-verify",
+        about: "Last signing item in an odd-length grid",
+        render: || grid(&STATUS, SIGN, 6, Strip::Shown),
+    },
+    Scene {
+        name: "derive-grid",
+        about: "Derive from the root wallet with TSS enabled",
+        render: || grid(&STATUS, DERIVE, 0, Strip::Shown),
+    },
+    Scene {
+        name: "settings-help-focus",
+        about: "Help focused over the settings list",
+        render: || settings(Strip::Focused),
+    },
+    Scene {
         name: "settings",
         about: "A list menu with the help strip (menu.rs build_menu_view)",
-        render: settings,
+        render: || settings(Strip::Shown),
     },
     Scene {
         name: "chains",
@@ -96,6 +127,108 @@ pub const ALL: &[Scene] = &[
         render: pin_checking,
     },
     Scene {
+        name: "pin-start",
+        about: "Empty first part",
+        render: || pin_page(PinPage { typed: 0, ..PIN }),
+    },
+    Scene {
+        name: "pin-full",
+        about: "Six digits, ready for words",
+        render: || pin_page(PinPage { typed: 6, ..PIN }),
+    },
+    Scene {
+        name: "pin-ready",
+        about: "Both halves entered",
+        render: || {
+            pin_page(PinPage {
+                typed: 4,
+                words: Some(["orbit", "lantern"]),
+                ..PIN
+            })
+        },
+    },
+    Scene {
+        name: "pin-shuffle-start",
+        about: "Scrambled keys for the first part",
+        render: || {
+            pin_page(PinPage {
+                typed: 0,
+                legend: Some(example_layout(0)),
+                ..PIN
+            })
+        },
+    },
+    Scene {
+        name: "pin-shuffle-prefix",
+        about: "First part ready with scrambled keys",
+        render: || {
+            pin_page(PinPage {
+                typed: 4,
+                legend: Some(example_layout(0)),
+                ..PIN
+            })
+        },
+    },
+    Scene {
+        name: "pin-shuffle-words",
+        about: "New number row on the second part",
+        render: || {
+            pin_page(PinPage {
+                typed: 0,
+                words: Some(["orbit", "lantern"]),
+                legend: Some(example_layout(1)),
+                ..PIN
+            })
+        },
+    },
+    Scene {
+        name: "pin-shuffle-ready",
+        about: "Ready with a different number row",
+        render: || {
+            pin_page(PinPage {
+                typed: 4,
+                words: Some(["orbit", "lantern"]),
+                legend: Some(example_layout(1)),
+                ..PIN
+            })
+        },
+    },
+    Scene {
+        name: "pin-last-try",
+        about: "Last attempt, long words and both halves full",
+        render: || {
+            pin_page(PinPage {
+                typed: 6,
+                first: 6,
+                tries: Some((1, 13)),
+                words: Some(["abstract", "together"]),
+                legend: Some(example_layout(1)),
+                ..PIN
+            })
+        },
+    },
+    Scene {
+        name: "pin-plain-row",
+        about: "Scrambling requested, keys as printed",
+        render: || {
+            pin_page(PinPage {
+                typed: 0,
+                legend: Some(KeyLayout::PLAIN),
+                ..PIN
+            })
+        },
+    },
+    Scene {
+        name: "pin-wrong",
+        about: "A wrong PIN with one attempt remaining",
+        render: || Frame::draw(&STATUS_BLANK, |c| pinpage::wrong(c, &LAYOUT, 1, 9)),
+    },
+    Scene {
+        name: "pin-locked",
+        about: "No attempts remaining after the last wrong PIN",
+        render: || Frame::draw(&STATUS_BLANK, |c| pinpage::wrong(c, &LAYOUT, 0, 9)),
+    },
+    Scene {
         name: "approval",
         about: "Sign-in question",
         render: sign_in,
@@ -131,54 +264,144 @@ pub const ALL: &[Scene] = &[
         render: seed_words_24,
     },
     Scene {
-        name: "review",
-        about: "High fee and an unusual change path, start",
-        render: || review_warning(false),
-    },
-    Scene {
-        name: "review-end",
-        about: "High fee and an unusual change path, end",
-        render: || review_warning(true),
+        name: "seed-words-24-end",
+        about: "Last word of a 24-word backup",
+        render: || words_page(&WORDS, true),
     },
     Scene {
         name: "tx-review",
-        about: "Reviewing a transaction before signing (signtx.rs review_page)",
-        render: tx_review,
+        about: "Check both outputs",
+        render: || tx(Example::Payment, 0),
     },
     Scene {
         name: "tx-review-end",
-        about: "The same review scrolled to its end: change, and ENTER now signs",
-        render: tx_review_end,
+        about: "Final payment summary",
+        render: || tx(Example::Payment, 1),
     },
     Scene {
-        name: "tx-big",
-        about: "A 20-output batch, page 1 of 3: the totals, then outputs 1-8",
-        render: tx_big_top,
+        name: "tx-single",
+        about: "Single Taproot output in sats",
+        render: || tx(Example::Single, 0),
     },
     Scene {
-        name: "tx-big-mid",
-        about: "The batch's first page, half way down",
-        render: tx_big_mid,
+        name: "tx-single-end",
+        about: "Final summary in sats",
+        render: || tx(Example::Single, 1),
     },
     Scene {
-        name: "tx-big-page-end",
-        about: "The end of the batch's first page: ENTER turns to the next",
-        render: tx_big_page_end,
-    },
-    Scene {
-        name: "tx-big-last",
-        about: "The end of the batch's last page: the change, and ENTER signs",
-        render: tx_big_last,
-    },
-    Scene {
-        name: "tx-big-change",
-        about: "The batch's second page: change mid-batch, with an unusual-path warning",
-        render: tx_big_change,
+        name: "tx-consolidate-output",
+        about: "Check the return address",
+        render: || tx(Example::Consolidate, 0),
     },
     Scene {
         name: "tx-consolidate",
-        about: "A consolidation: every output is change, nothing sent",
-        render: tx_consolidate,
+        about: "Consolidation summary",
+        render: || tx(Example::Consolidate, 1),
+    },
+    Scene {
+        name: "review",
+        about: "High network fee",
+        render: || tx(Example::Warning, 0),
+    },
+    Scene {
+        name: "tx-warning-outputs",
+        about: "Output with an unusual change path",
+        render: || tx(Example::Warning, 1),
+    },
+    Scene {
+        name: "tx-warning-path",
+        about: "Inspect the change path",
+        render: || tx(Example::Warning, 2),
+    },
+    Scene {
+        name: "review-end",
+        about: "Both warnings at approval",
+        render: || tx(Example::Warning, 3),
+    },
+    Scene {
+        name: "tx-unknown",
+        about: "Fee not known",
+        render: || tx(Example::Unknown, 0),
+    },
+    Scene {
+        name: "tx-unknown-details",
+        about: "Unverified input and locktime",
+        render: || tx(Example::Unknown, 1),
+    },
+    Scene {
+        name: "tx-unknown-outputs",
+        about: "Foreign input, check outputs",
+        render: || tx(Example::Unknown, 2),
+    },
+    Scene {
+        name: "tx-unknown-end",
+        about: "Fee remains unknown at approval",
+        render: || tx(Example::Unknown, 3),
+    },
+    Scene {
+        name: "tx-big",
+        about: "20 outputs, step 1",
+        render: || tx(Example::Batch, 0),
+    },
+    Scene {
+        name: "tx-big-first",
+        about: "20 outputs, step 2",
+        render: || tx(Example::Batch, 1),
+    },
+    Scene {
+        name: "tx-big-03",
+        about: "20 outputs, step 3",
+        render: || tx(Example::Batch, 2),
+    },
+    Scene {
+        name: "tx-big-mid",
+        about: "20 outputs, step 4",
+        render: || tx(Example::Batch, 3),
+    },
+    Scene {
+        name: "tx-big-page-end",
+        about: "20 outputs, step 5",
+        render: || tx(Example::Batch, 4),
+    },
+    Scene {
+        name: "tx-big-09",
+        about: "20 outputs, step 6",
+        render: || tx(Example::Batch, 5),
+    },
+    Scene {
+        name: "tx-big-change",
+        about: "20 outputs, step 7",
+        render: || tx(Example::Batch, 6),
+    },
+    Scene {
+        name: "tx-big-path",
+        about: "20 outputs, step 8",
+        render: || tx(Example::Batch, 7),
+    },
+    Scene {
+        name: "tx-big-13",
+        about: "20 outputs, step 9",
+        render: || tx(Example::Batch, 8),
+    },
+    Scene {
+        name: "tx-big-15",
+        about: "20 outputs, step 10",
+        render: || tx(Example::Batch, 9),
+    },
+    Scene {
+        name: "tx-big-17",
+        about: "20 outputs, step 11",
+        render: || tx(Example::Batch, 10),
+    },
+    Scene {
+        name: "tx-big-19",
+        about: "20 outputs, step 12",
+        render: || tx(Example::Batch, 11),
+    },
+    Scene {
+        name: "tx-big-last",
+        about: "20 outputs, step 13",
+        render: || tx(Example::Batch, 12),
     },
     Scene {
         name: "address",
@@ -228,33 +451,6 @@ const STATUS_BLANK: Status = Status {
 /// The Q1's main menu with a seed (`menu::MAIN_ITEMS`, Q1 rows).
 const MAIN: &[&str] = &["Sign", "Addresses", "Notes", "Utils", "Derive", "Settings"];
 
-/// `menu::grid_icon`, for the labels the scenes use.
-fn grid_icon(label: &str) -> Option<&'static catcard_ui::art::indexed::Indexed> {
-    use menuicons as art;
-    Some(match label {
-        "Sign" => &art::SIGN,
-        "New" => &art::NEW_PASSPHRASE,
-        "Import" => &art::IMPORT_PASSPHRASE,
-        "Addresses" => &art::ADDRESS_LIST,
-        "Notes" => &art::NOTES,
-        "Utils" => &art::UTILS,
-        "Settings" => &art::SETTINGS,
-        "Scan QR" => &art::SCAN_QR_CODE,
-        "Derive" => &art::DERIVE_KEY,
-        "Analyze RNG" => &art::ANALYZE_RNG,
-        "USB Drive" => &art::USB_DRIVE,
-        "Export wallet" => &art::EXPORT_WALLET,
-        "Browse files" => &art::MICROSD_BROWSE,
-        "Format" => &art::MICROSD_FORMAT,
-        "SD card" => &art::CARD_DETAILS,
-        "Delete PSBTs" => &art::DELETE_PSBTS,
-        "Paper wallet" => &art::PAPER_WALLET,
-        "Backup" => &art::BACKUP,
-        "Upgrade Firmware" => &art::FIRMWARE_UPGRADE,
-        _ => return None,
-    })
-}
-
 /// `menu::draw_grid`, for a frame that has not slid: the cursor's page of icons through
 /// the art's palette, with the help strip under it.
 fn grid(status: &Status, items: &[&str], cursor: usize, strip: Strip) -> Frame {
@@ -277,7 +473,11 @@ fn grid(status: &Status, items: &[&str], cursor: usize, strip: Strip) -> Frame {
                 LAYOUT.title,
                 LAYOUT.body,
                 &cells,
-                within,
+                if strip == Strip::Focused {
+                    CELLS
+                } else {
+                    within
+                },
                 off,
                 items.len(),
             );
@@ -319,29 +519,54 @@ fn home_passphrase() -> Frame {
     grid(&status, MAIN, 3, Strip::Shown)
 }
 
+/// Q1 menu samples from menu.rs, with TSS enabled and games off.
+const UTILS: &[&str] = &[
+    "Analyze RNG",
+    "USB Drive",
+    "Export wallet",
+    "Backup",
+    "Paper wallet",
+    "Browse files",
+    "SD card",
+    "Format",
+    "Delete PSBTs",
+    "WIF Store",
+    "NFC Tools",
+    "Upgrade Firmware",
+];
+const SIGN: &[&str] = &[
+    "Scan",
+    "From SD",
+    "Batch sign",
+    "By NFC",
+    "Message",
+    "Text file",
+    "Verify",
+];
+const DERIVE: &[&str] = &[
+    "Passphrase",
+    "BIP-85",
+    "Import key",
+    "New words",
+    "XOR split",
+    "XOR join",
+    "Codex32",
+    "TSS wallets",
+    "Key vault",
+];
+
 fn utils_grid() -> Frame {
-    grid(
-        &STATUS,
-        &[
-            "Analyze RNG",
-            "USB Drive",
-            "Export wallet",
-            "Browse files",
-            "Format",
-            "SD card",
-            "Delete PSBTs",
-            "Paper wallet",
-            "Backup",
-            "Upgrade Firmware",
-        ],
-        2,
-        Strip::Shown,
-    )
+    grid(&STATUS, UTILS, 2, Strip::Shown)
 }
 
-/// `menu::build_menu_view` and `display::draw_list`.
 /// `menu::build_menu_view`, rows with an optional value at their right.
-fn list(title: &str, note: &str, items: &[(&str, Option<&str>)], cursor: usize) -> Frame {
+fn list(
+    title: &str,
+    note: &str,
+    items: &[(&str, Option<&str>)],
+    cursor: usize,
+    strip: Strip,
+) -> Frame {
     let mut lines = vec![Line::title(title)];
     if !note.is_empty() {
         lines.push(Line::body(note).small().centered().muted());
@@ -353,7 +578,6 @@ fn list(title: &str, note: &str, items: &[(&str, Option<&str>)], cursor: usize) 
         }
         lines.push(line);
     }
-    let strip = Strip::Shown;
     let mut view = ScrollView::build(&lines, SCREEN_W, strip.body_h(), FONTS);
     view.select(cursor as u32);
     Frame::draw_list(&STATUS, &view, strip)
@@ -361,7 +585,7 @@ fn list(title: &str, note: &str, items: &[(&str, Option<&str>)], cursor: usize) 
 
 /// `menu::settings_items` with `menu::setting_value`: each value-holding row says what it
 /// is set to at its right. Sample values, the defaults.
-fn settings() -> Frame {
+fn settings(strip: Strip) -> Frame {
     list(
         "Settings",
         "",
@@ -384,6 +608,7 @@ fn settings() -> Frame {
             ("Debug", None),
         ],
         5,
+        strip,
     )
 }
 
@@ -459,11 +684,17 @@ fn pin_checking() -> Frame {
     })
 }
 
+/// Deterministic examples. The Q1 supplies the current half's actual layout.
+fn example_layout(half: usize) -> KeyLayout {
+    let mut draws = [[5, 0, 6, 2, 4, 1, 3, 0, 1], [1, 5, 0, 4, 1, 2, 0, 1, 0]][half].into_iter();
+    KeyLayout::shuffled(|_| Ok::<_, ()>(draws.next().unwrap())).unwrap()
+}
+
 fn pin_scrambled() -> Frame {
     pin_page(PinPage {
         typed: 1,
         words: Some(["orbit", "lantern"]),
-        legend: Some(("1 2 3 4 5 6 7 8 9 0", "7 3 0 1 9 4 2 8 6 5")),
+        legend: Some(example_layout(1)),
         ..PIN
     })
 }
@@ -486,18 +717,7 @@ fn sign_in() -> Frame {
 }
 
 fn approval() -> Frame {
-    let small = [
-        "Never your seed or keys; these bytes are not used for any wallet.",
-        "Asked once while this computer stays paired.",
-    ];
-    let page = catcard_ui::approval::Approval {
-        head: "Share RNG samples?",
-        art: Some(&menuicons::ANALYZE_RNG),
-        main: "Raw bytes from this device's random generators, for the paired computer.",
-        small: &small,
-        yes: (CONFIRM, "share"),
-        no: (CANCEL, "refuse"),
-    };
+    let page = catcard_ui::q1::rng_approval();
     Frame::draw_with(&PAGE, &STATUS, |c| {
         catcard_ui::approval::draw(c, &FONTS, &page)
     })
@@ -564,10 +784,11 @@ fn word_pairs(words: &[&str]) -> Vec<String> {
 /// `menu::show_words` on the Q1: the numbered words two to a row, each secret, behind
 /// the ragged sensitive-line marker, a rule between blocks of twelve. Sample words, not
 /// a seed.
-fn words_page(words: &[&str]) -> Frame {
+fn words_page(words: &[&str], end: bool) -> Frame {
     let texts = word_pairs(words);
+    let heading = format!("Write down {} words", words.len());
     let mut lines = vec![
-        Line::title("Write these down"),
+        Line::title(&heading),
         Line::body("1: show as BitCan").small().muted(),
     ];
     for (i, t) in texts.iter().enumerate() {
@@ -576,106 +797,24 @@ fn words_page(words: &[&str]) -> Frame {
         }
         lines.push(Line::body(t).secret());
     }
-    let view = ScrollView::build(&lines, SCREEN_W, Strip::Off.body_h(), FONTS)
+    let mut view = ScrollView::build(&lines, SCREEN_W, Strip::Off.body_h(), FONTS)
         .with_scramble(catcard_ui::pager::Scramble::new(0x5eed_1234));
+    if end {
+        view.set_off(view.max_off());
+    }
     Frame::draw_list(&STATUS, &view, Strip::Off)
 }
 
 fn seed_words() -> Frame {
-    words_page(&WORDS[..12])
+    words_page(&WORDS[..12], false)
 }
 
 fn seed_words_24() -> Frame {
-    words_page(&WORDS)
-}
-
-/// `signtx::blocked`: an address in blocks of four.
-fn blocked(text: &str) -> String {
-    let mut out = String::new();
-    for (i, ch) in text.chars().enumerate() {
-        if i > 0 && i % 4 == 0 {
-            out.push(' ');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-/// `signtx::review_page` on the Q1, the first and only page, inside
-/// `menu::scroll_choice_with_hint`: the amount as the headline, then the figures as label and
-/// value rows, then each output's row with its blocked address behind the value bar; the
-/// keys pinned in the foot. Change is grey. Sample amounts in the default BTC units.
-fn tx_page(at_end: bool) -> Frame {
-    let to = blocked("bc1qar0srrr7xfkvy5l643lydnw9re59gtzz000000");
-    let change = blocked("bc1q9h7garjt0pvkhsdwhs3njzmmvm9mvr3j000000");
-    let lines = [
-        Line::title("Sign transaction"),
-        Line::body("Sending").small().muted(),
-        Line::body("0.01500000 BTC").large(),
-        Line::body("Fee").aside("0.00002100 BTC (0.14%)").small(),
-        Line::body("Inputs").aside("2 of 2 ours").small(),
-        Line::body("Change").aside("0.00447900 BTC").small().muted(),
-        Line::divider(),
-        Line::body("To #1").aside("0.01500000 BTC").small_label(),
-        Line::body(&to).small().wrapped().value(),
-        Line::space(),
-        Line::body("Change #2")
-            .aside("0.00447900 BTC")
-            .small_label()
-            .muted(),
-        Line::body(&change).small().wrapped().value().muted(),
-    ];
-    tx_frame(&lines, if at_end { 1.0 } else { 0.0 }, "sign")
-}
-
-/// The review in `menu::scroll_choice_with_hint`, scrolled to `at` of the way down (0 the top, 1
-/// the end), with `accept` on ENTER once the end is on screen.
-fn tx_frame(lines: &[Line], at: f32, accept: &str) -> Frame {
-    let foot = catcard_ui::approval::answers_height(&FONTS, CONFIRM, CANCEL);
-    let mut view = ScrollView::build(lines, SCREEN_W, SCREEN_H - foot, FONTS);
-    assert!(view.whole());
-    view.set_off((view.max_off() as f32 * at) as usize);
-    Frame::draw_with(&q1::REVIEW_PALETTE, &STATUS, |c| {
-        q1::review(c, &mut view, accept)
-    })
-}
-
-// Deliberately invalid checksum so a preview cannot be used for payments.
-const SAMPLE: &str = "TB1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7K000000";
-
-fn review_warning(end: bool) -> Frame {
-    let to = blocked(SAMPLE);
-    let back = blocked("TB1P0XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQ000000");
-    let lines = [
-        Line::title("Sign transaction"),
-        Line::body("Sending").small().muted(),
-        Line::body("0.01000000 BTC").large(),
-        Line::body("Fee")
-            .aside("0.00070000 BTC (7.00%) HIGH")
-            .small()
-            .warning(),
-        Line::body("Inputs").aside("2 of 2 ours").small(),
-        Line::body("Change").aside("0.00500000 BTC").small().muted(),
-        Line::divider(),
-        Line::body("To #1").aside("0.01000000 BTC").small_label(),
-        Line::body(&to).small().wrapped().value(),
-        Line::space(),
-        Line::body("Change #2")
-            .aside("0.00500000 BTC")
-            .small_label()
-            .muted(),
-        Line::body(&back).small().wrapped().value().muted(),
-        Line::body("unusual change path m/86h/1h/0h/1/22000: index far past inputs")
-            .small()
-            .wrapped()
-            .value()
-            .warning(),
-    ];
-    tx_frame(&lines, if end { 1.0 } else { 0.0 }, "sign")
+    words_page(&WORDS, false)
 }
 
 /// A payout batch: 41 inputs, 18 recipients and two change outputs, which `review` shows
-/// eight outputs a page. Made-up bech32-looking addresses, so every row reads differently.
+/// in windows of eight. Made-up bech32-looking addresses, so every row reads differently.
 const BIG_OUTPUTS: usize = 20;
 
 /// The batch's change outputs; the first sits mid-batch on an odd path.
@@ -702,120 +841,182 @@ fn btc(sats: u64) -> String {
     format!("{}.{:08} BTC", sats / 100_000_000, sats % 100_000_000)
 }
 
-/// `signtx::review_page` for page `page` (from 0) of the batch, at `at` of the way down:
-/// the totals and the change on the first page, numbered outputs, the odd change path's
-/// warning in the accent behind its output's bar, and the totals again under the last.
-fn tx_big(page: usize, at: f32) -> Frame {
-    const PER: usize = 8;
-    let start = page * PER;
-    let end = (start + PER).min(BIG_OUTPUTS);
-    let last = end == BIG_OUTPUTS;
-    let change_total: u64 = BIG_CHANGE.iter().map(|&i| big_sats(i)).sum();
-    let sending = btc((0..BIG_OUTPUTS).map(big_sats).sum::<u64>() - change_total);
-    let change_total = btc(change_total);
-    let fee = "0.00031540 BTC (0.04%)";
-    let mut texts: Vec<(String, String, String, bool)> = Vec::new();
-    for i in start..end {
-        let change = BIG_CHANGE.contains(&i);
-        let head = format!("{} #{}", if change { "Change" } else { "To" }, i + 1);
-        texts.push((head, btc(big_sats(i)), blocked(&big_address(i)), change));
-    }
-    let note = format!("Outputs {}-{} of {}", start + 1, end, BIG_OUTPUTS);
-    let change_row = Line::body("Change (2 outputs)")
-        .aside(&change_total)
-        .small()
-        .muted();
-    let mut lines = vec![Line::title("Sign transaction")];
-    if page == 0 {
-        lines.extend([
-            Line::body("Sending").small().muted(),
-            Line::body(&sending).large(),
-            Line::body("Fee").aside(fee).small(),
-            Line::body("Inputs").aside("41 of 41 ours").small(),
-            change_row,
-            Line::divider(),
-        ]);
-    }
-    lines.push(Line::body(&note).small().muted());
-    for (i, (head, amount, address, change)) in texts.iter().enumerate() {
-        if i > 0 {
-            lines.push(Line::space());
-        }
-        let head = Line::body(head).aside(amount).small_label();
-        let addr = Line::body(address).small().wrapped().value();
-        if *change {
-            lines.extend([head.muted(), addr.muted()]);
+// Deliberately invalid checksum so a preview cannot be used for payments.
+pub(crate) const SAMPLE: &str = "TB1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7K000000";
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) enum Example {
+    Payment,
+    Batch,
+    Warning,
+    Unknown,
+    Consolidate,
+    Single,
+}
+
+/// Drive the same pages and ENTER transitions as the firmware. Only the
+/// already-formatted wallet values and destinations are synthetic.
+fn tx(example: Example, step: usize) -> Frame {
+    tx_step(example, step, false, |screen| {
+        Frame::draw_with(&catcard_ui::txreview::PALETTE, &STATUS, |c| {
+            screen.draw(c).unwrap()
+        })
+    })
+}
+
+pub(crate) fn tx_step<T>(
+    example: Example,
+    step: usize,
+    oled: bool,
+    draw: impl Fn(catcard_ui::txreview::Screen<'_>) -> T,
+) -> T {
+    use Example::*;
+    use catcard_ui::txreview::{self, Fee, Note, Output, Summary, Unusual};
+    let batch = example == Batch;
+    let high = example == Warning;
+    let unknown = example == Unknown;
+    let own = example == Consolidate;
+    let single = example == Single;
+    let batch_change = BIG_CHANGE.into_iter().map(big_sats).sum::<u64>();
+    let batch_sent = btc((0..BIG_OUTPUTS).map(big_sats).sum::<u64>() - batch_change);
+    let batch_back = btc(batch_change);
+    let (sent, change, fee, share) = match example {
+        Batch => (
+            batch_sent.as_str(),
+            batch_back.as_str(),
+            "0.00031540 BTC",
+            "0.04%",
+        ),
+        Warning if oled => (
+            "0.01500000 BTC",
+            "0.00447900 BTC",
+            "0.00105000 BTC",
+            "7.00%",
+        ),
+        Warning => (
+            "0.01000000 BTC",
+            "0.00500000 BTC",
+            "0.00070000 BTC",
+            "7.00%",
+        ),
+        Consolidate => (
+            "1.20431577 BTC",
+            "1.20431577 BTC",
+            "0.00018200 BTC",
+            "0.02%",
+        ),
+        Single => ("85000 sats", "0 sats", "255 sats", "0.30%"),
+        _ => (
+            "0.01500000 BTC",
+            "0.00447900 BTC",
+            "0.00002100 BTC",
+            "0.14%",
+        ),
+    };
+    let total = if batch {
+        41
+    } else if own {
+        23
+    } else {
+        2
+    };
+    let summary = Summary {
+        amount: sent,
+        change,
+        inputs: total,
+        signing: if unknown { 1 } else { total },
+        outputs: if batch {
+            BIG_OUTPUTS
+        } else if own || single {
+            1
         } else {
-            lines.extend([head, addr]);
-        }
-        if start + i == BIG_CHANGE[0] {
-            lines.push(
-                Line::body("unusual change path m/84h/0h/0h/1/4821: index far past inputs")
-                    .small()
-                    .wrapped()
-                    .value()
-                    .warning(),
-            );
-        }
-    }
-    if last && page > 0 {
-        lines.extend([
-            Line::divider(),
-            Line::body("Sending").small().muted(),
-            Line::body(&sending).large(),
-            Line::body("Fee").aside(fee).small(),
-            change_row,
-        ]);
-    }
-    tx_frame(&lines, at, if last { "sign" } else { "next page" })
-}
-
-fn tx_big_top() -> Frame {
-    tx_big(0, 0.0)
-}
-
-fn tx_big_mid() -> Frame {
-    tx_big(0, 0.5)
-}
-
-fn tx_big_page_end() -> Frame {
-    tx_big(0, 1.0)
-}
-
-fn tx_big_change() -> Frame {
-    tx_big(1, 0.45)
-}
-
-/// A consolidation: every output back to this wallet, so the headline is what comes back
-/// and the fee is a share of what is moved.
-fn tx_consolidate() -> Frame {
-    let change = blocked("bc1q9h7garjt0pvkhsdwhs3njzmmvm9mvr3j000000");
-    let lines = [
-        Line::title("Sign transaction"),
-        Line::body("Back to this wallet").small().muted(),
-        Line::body("1.20431577 BTC").large(),
-        Line::body("Fee").aside("0.00018200 BTC (0.02%)").small(),
-        Line::body("Inputs").aside("23 of 23 ours").small(),
-        Line::divider(),
-        Line::body("Change")
-            .aside("1.20431577 BTC")
-            .small_label()
-            .muted(),
-        Line::body(&change).small().wrapped().value().muted(),
+            2
+        },
+        change_outputs: if batch {
+            2
+        } else if single {
+            0
+        } else {
+            1
+        },
+        fee: (!unknown).then_some(Fee {
+            amount: fee,
+            share,
+            high,
+        }),
+    };
+    let notes = [
+        Note {
+            text: "1 input(s) unverified: fee cap not checked",
+            warning: true,
+        },
+        Note {
+            text: "Locktime: block 980000",
+            warning: false,
+        },
     ];
-    tx_frame(&lines, 0.0, "sign")
-}
-
-fn tx_big_last() -> Frame {
-    tx_big(2, 1.0)
-}
-
-fn tx_review() -> Frame {
-    tx_page(false)
-}
-
-fn tx_review_end() -> Frame {
-    tx_page(true)
+    let load = |i| {
+        let back = if batch {
+            BIG_CHANGE.contains(&i)
+        } else {
+            own || i == 1
+        };
+        let amount = if batch {
+            btc(big_sats(i))
+        } else if back {
+            change.to_owned()
+        } else {
+            sent.to_owned()
+        };
+        let address = match example {
+            Batch => big_address(i),
+            Single => "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq000000".into(),
+            Payment | Warning if oled && back => {
+                "bc1q9h7garjrt0pvkhsdwhs3njzmmvm9nvr3j00000".into()
+            }
+            Warning if oled => "bc1qar0srrr7xfkvy5l643lydnw9re59gtzz000000".into(),
+            Warning if back => {
+                "TB1P0XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQ000000".into()
+            }
+            Warning => SAMPLE.into(),
+            _ if back => "bc1q9h7garjt0pvkhsdwhs3njzmmvm9mvr3j000000".into(),
+            _ => "bc1qar0srrr7xfkvy5l643lydnw9re59gtzz000000".into(),
+        };
+        let unusual = ((high && back && !oled) || (batch && i == BIG_CHANGE[0])).then(|| Unusual {
+            path: (if high {
+                "m/86h/1h/0h/1/22000"
+            } else {
+                "m/84h/0h/0h/1/4821"
+            })
+            .try_into()
+            .unwrap(),
+            reason: "index far past inputs",
+        });
+        Some(Output {
+            amount: amount.as_str().try_into().unwrap(),
+            address: address.as_str().try_into().unwrap(),
+            change: back,
+            p2pk: false,
+            unusual,
+        })
+    };
+    let mut image = None;
+    let mut current = 0;
+    let show = |screen: txreview::Screen<'_>| {
+        if current == step {
+            image = Some(draw(screen));
+            return None;
+        }
+        current += 1;
+        Some(catcard_ui::Key::Confirm)
+    };
+    let notes: &[_] = if unknown { &notes } else { &[] };
+    if oled {
+        txreview::mk::review(&summary, notes, load, show);
+    } else {
+        txreview::review(&summary, notes, load, show);
+    }
+    image.expect("the requested review step is reachable")
 }
 
 /// `menu::qr_screen_captioned` for a bech32 address from the explorer: the upper-cased
@@ -849,24 +1050,15 @@ fn address(caption: &str) -> Frame {
 }
 
 /// `notes::read_into`: `field::page`, through the typing palette.
-fn note_entry(head: &str, label: &str, text: &str, lines: usize) -> Frame {
+fn note_entry(head: &str, label: &str, text: &str, lines: usize, hint: &str) -> Frame {
     let fields = [Field::text("", text).lines(lines).live(true)];
     Frame::draw_with(&PAGE, &STATUS, |c| {
-        field::page(
-            c,
-            &LAYOUT,
-            head,
-            label,
-            &fields,
-            Skin::Paper,
-            true,
-            "type, then ENTER",
-        );
+        field::page(c, &LAYOUT, head, label, &fields, Skin::Outline, true, hint);
     })
 }
 
 fn note_title() -> Frame {
-    note_entry("New Note", "title", "Home wifi", 1)
+    note_entry("New Note", "title", "Home wifi", 1, "ENTER to continue")
 }
 
 fn note_body() -> Frame {
@@ -875,6 +1067,7 @@ fn note_body() -> Frame {
         "note",
         "Router is in the hall cupboard. Guest network password is on the fridge",
         5,
+        "ENTER to save",
     )
 }
 

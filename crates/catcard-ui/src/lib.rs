@@ -25,6 +25,7 @@ pub mod helpstrip;
 pub mod icons;
 pub mod keypad;
 pub mod menu;
+pub mod mk;
 pub mod nav;
 pub mod pager;
 pub mod pinentry;
@@ -41,6 +42,7 @@ pub mod sweep;
 pub mod text;
 pub mod textentry;
 pub mod theme;
+pub mod txreview;
 pub mod widgets;
 
 pub use art::Bitmap;

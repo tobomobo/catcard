@@ -58,10 +58,9 @@ pub enum Show {
 /// How a card is drawn on this board's panel.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Skin {
-    /// A white card with black content: paper, on a colour panel with a grey page.
+    /// A white card with black content.
     Paper,
-    /// An outlined box with the panel's own ink inside, for a two-colour OLED where a
-    /// filled card would be a lamp.
+    /// Light text on dark paper, with a quiet border on colour panels.
     Outline,
 }
 
@@ -332,10 +331,11 @@ pub fn stack<C: Canvas + ?Sized>(
     match skin {
         Skin::Paper => c.fill_rect(x, y, w, total, INK),
         Skin::Outline => {
-            c.fill_rect(x, y, w, 1, INK);
-            c.fill_rect(x, y + total.saturating_sub(1), w, 1, INK);
-            c.fill_rect(x, y, 1, total, INK);
-            c.fill_rect(x + w.saturating_sub(1), y, 1, total, INK);
+            let border = crate::theme::RULE;
+            c.fill_rect(x, y, w, 1, border);
+            c.fill_rect(x, y + total.saturating_sub(1), w, 1, border);
+            c.fill_rect(x, y, 1, total, border);
+            c.fill_rect(x + w.saturating_sub(1), y, 1, total, border);
         }
     }
     let ink = match skin {

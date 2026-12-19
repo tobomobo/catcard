@@ -638,10 +638,13 @@ pub(crate) fn type_passwords(
 
 /// Type a note and store it.
 fn new_note(gate: &catcard_callgate::Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<'_>) {
-    let Some(title) = read_text::<{ notes::MAX_TITLE }>(ui, "New Note", "title", "", "") else {
+    let Some(title) =
+        read_text::<{ notes::MAX_TITLE }>(ui, "New Note", "title", "", "ENTER to continue")
+    else {
         return;
     };
-    let Some(body) = read_text::<{ notes::MAX_BODY }>(ui, "New Note", "note", "", "") else {
+    let Some(body) = read_text::<{ notes::MAX_BODY }>(ui, "New Note", "note", "", "ENTER to save")
+    else {
         return;
     };
     let item = Item {
@@ -1608,7 +1611,7 @@ fn read_into(
                         head,
                         label,
                         &fields,
-                        display::FIELD_SKIN,
+                        field::Skin::Outline,
                         true,
                         foot,
                     );

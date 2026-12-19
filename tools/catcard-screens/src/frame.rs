@@ -140,8 +140,11 @@ impl Frame {
     /// `display::draw_list`: a scrolling list or document, its colour marks, and the help
     /// strip under it. `view` must have been built [`Strip::body_h`] tall.
     pub fn draw_list(status: &Status, view: &ScrollView<'_>, strip: Strip) -> Self {
+        let focused = strip != Strip::Focused;
         let mut fr = Self::draw(status, |c| {
-            strip_frame(c, strip, STRIP_INK, |b| catcard_ui::scroll::render(b, view))
+            strip_frame(c, strip, STRIP_INK, |b| {
+                catcard_ui::scroll::render_with_focus(b, view, focused)
+            })
         });
         // `display::draw_with_marks`: each logo blended onto its row's own background,
         // white for the selected row and the ramp's floor otherwise.
@@ -150,7 +153,11 @@ impl Frame {
             if w > MARK_SIDE || h > MARK_SIDE {
                 continue;
             }
-            let bg = if shown.selected { LIST[15] } else { LIST[0] };
+            let bg = if focused && shown.selected {
+                LIST[15]
+            } else {
+                LIST[0]
+            };
             let mut pixels = vec![bg; w * h];
             let skip = shown.skip;
             let _ = rgba::decode(shown.art, |x, y, p| {

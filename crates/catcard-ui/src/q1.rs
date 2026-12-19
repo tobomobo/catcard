@@ -24,6 +24,89 @@ pub const FONTS: Fonts<'static> = Fonts {
     title_rule: true,
 };
 
+/// The computer can request multiple samples during this pairing.
+pub fn rng_approval() -> crate::approval::Approval<'static> {
+    crate::approval::Approval {
+        head: "Share RNG samples?",
+        art: Some(&crate::art::menuicons::ANALYZE_RNG),
+        main: "Raw random bytes for the paired computer",
+        small: &[
+            "No seed or keys. No wallet uses these bytes.",
+            "Your choice lasts for this session.",
+        ],
+        yes: (CONFIRM, "share"),
+        no: (CANCEL, "refuse"),
+    }
+}
+
+/// The art a grid cell shows for a label, if that label has any.
+///
+/// **This is also what decides whether a menu is a grid at all.** A menu every one of
+/// whose entries answers here is drawn as pictures on the Q1; one with an entry that
+/// does not stays a list. So adding a grid is drawing its icons, and a half-drawn set
+/// never produces a screen of named empty boxes.
+pub fn grid_icon(label: &str) -> Option<&'static crate::art::indexed::Indexed> {
+    use crate::art::menuicons as art;
+    Some(match label {
+        // The main menu.
+        "Sign" => &art::SIGN,
+        "New" => &art::NEW_PASSPHRASE,
+        "Import" => &art::IMPORT_PASSPHRASE,
+        "Addresses" => &art::ADDRESS_LIST,
+        "Notes" => &art::NOTES,
+        "Utils" => &art::UTILS,
+        "Settings" => &art::SETTINGS,
+        "Scan QR" => &art::SCAN_QR_CODE,
+        "Derive" => &art::DERIVE_KEY,
+        // A BIP-85 password child, typed rather than shown: the BIP-85 art, which is
+        // not on this page otherwise.
+        "Type Passwords" => &art::DERIVE_BIP85_INDEX,
+        // The Derive grid.
+        "Back to root" => &art::RETURN_ROOT_KEY,
+        "Passphrase" => &art::DERIVE_PASSPHRASE,
+        "BIP-85" => &art::DERIVE_BIP85_INDEX,
+        "Import key" => &art::IMPORT_PASSPHRASE,
+        "XOR split" => &art::XOR_SPLIT,
+        "XOR join" => &art::XOR_JOIN,
+        // A key in shares: the secure-key art, which this grid does not otherwise use.
+        "Codex32" => &art::SECURE_KEY,
+        // A key held by several devices: the card-details art, which this grid does not
+        // otherwise use.
+        "TSS wallets" => &art::CARD_DETAILS,
+        "Key vault" => &art::KEY_VAULT,
+        "New words" => &art::NEW_WORDS,
+        // The Sign grid.
+        "Scan" => &art::SIGN_QR,
+        "From SD" => &art::SIGN_SD,
+        // Joining a signature another member started, from the card or a code: the card
+        // art, which is where a session is found.
+        "Join signing" => &art::SIGN_SD,
+        // Batch reuses the SD icon: it is the same source, done for every file at once.
+        "Batch sign" => &art::SIGN_SD,
+        "By NFC" => &art::SIGN_NFC,
+        "Message" => &art::SIGN_TEXT,
+        "Text file" => &art::SIGN_TEXT_FILE,
+        "Verify" => &art::VERIFY_SIGNATURE,
+        // The Utils grid.
+        "Analyze RNG" => &art::ANALYZE_RNG,
+        "USB Drive" => &art::USB_DRIVE,
+        "Export wallet" => &art::EXPORT_WALLET,
+        "Browse files" => &art::MICROSD_BROWSE,
+        "Format" => &art::MICROSD_FORMAT,
+        "SD card" => &art::CARD_DETAILS,
+        "Delete PSBTs" => &art::DELETE_PSBTS,
+        "Paper wallet" => &art::PAPER_WALLET,
+        "WIF Store" => &art::WIF_STORE,
+        "NFC Tools" => &art::NFC_TOOLS,
+        "Games" => &art::GAMES,
+        "Backup" => &art::BACKUP,
+        "Upgrade Firmware" => &art::FIRMWARE_UPGRADE,
+        // Only the boards with no power button still offer this.
+        "Logout" => &art::LOGOUT,
+        _ => return None,
+    })
+}
+
 /// Write a label and right-aligned value in the fixed-pitch review or menu
 /// face. Always keep both strings whole, even when the result needs wrapping.
 pub fn columns(
