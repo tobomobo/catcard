@@ -6,6 +6,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use catcard_ui::{
     Mono128x64 as Fb,
+    approval::TssPrompt,
     mk::{self, FONTS},
     pager::Scramble,
     scramble::Layout,
@@ -78,6 +79,17 @@ const ALL: &[Scene] = &[
     ("seed-words", "First backup words", |b| backup(b, false)),
     ("seed-end", "Last backup words", |b| backup(b, true)),
     ("address-qr", "Receiving address", |_| address()),
+    ("tss-delete", "Delete a required share", |_| {
+        frame(|c| scenes::delete_share(3).draw(c).unwrap())
+    }),
+    (
+        "tss-delete-spare",
+        "Delete one of three shares with two needed",
+        |_| frame(|c| scenes::delete_share(2).draw(c).unwrap()),
+    ),
+    ("tss-restore", "Restore the full key", |_| {
+        frame(|c| TssPrompt::Restore { needed: 2 }.draw(c).unwrap())
+    }),
     ("rng-approval", "RNG sharing", |_| frame(mk::rng_approval)),
 ];
 
@@ -216,10 +228,17 @@ fn pixels(fb: &Fb) -> Vec<u16> {
         .collect()
 }
 
+fn available(board: Board, name: &str) -> bool {
+    board != Board::Mk3 || !name.starts_with("tss-")
+}
+
 pub fn run(args: &Args) -> Result<()> {
     let mut options = String::new();
     let mut first = None;
     for &(name, about, render) in ALL {
+        if !available(args.board, name) {
+            continue;
+        }
         if !args.filter.is_empty() && !args.filter.iter().any(|f| name.contains(f)) {
             continue;
         }
@@ -265,6 +284,9 @@ fn oled_scenes_round_trip_to_panel_pixels() {
     for &(name, _, render) in ALL {
         assert!(names.insert(name));
         for board in [Board::Mk3, Board::Mk4, Board::Mk5] {
+            if !available(board, name) {
+                continue;
+            }
             png::check::<128, 64>(name, &pixels(&render(board)), &pixels(&render(board)));
         }
     }

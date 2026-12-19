@@ -7,6 +7,7 @@
 //!
 //! Add a scene by adding a function and a row to [`ALL`].
 
+use catcard_ui::approval::TssPrompt;
 use catcard_ui::art::{chainicons, menuicons, tibane};
 use catcard_ui::field::{self, Field, Skin};
 use catcard_ui::grid::{self, CELLS, Cell, ROWS};
@@ -237,6 +238,21 @@ pub const ALL: &[Scene] = &[
         name: "approval-rng",
         about: "Yes/no approval page (rngshare.rs)",
         render: approval,
+    },
+    Scene {
+        name: "tss-delete",
+        about: "Delete a required share",
+        render: || tss(delete_share(3)),
+    },
+    Scene {
+        name: "tss-delete-spare",
+        about: "Delete one of three shares with two needed",
+        render: || tss(delete_share(2)),
+    },
+    Scene {
+        name: "tss-restore",
+        about: "Restore the full key",
+        render: || tss(TssPrompt::Restore { needed: 2 }),
     },
     Scene {
         name: "working",
@@ -721,6 +737,19 @@ fn approval() -> Frame {
     Frame::draw_with(&PAGE, &STATUS, |c| {
         catcard_ui::approval::draw(c, &FONTS, &page)
     })
+}
+
+pub(crate) fn delete_share(needed: u8) -> TssPrompt {
+    TssPrompt::Delete {
+        fingerprint: [0x0F, 0x05, 0x6E, 0x8C],
+        member: 1,
+        members: 3,
+        needed,
+    }
+}
+
+fn tss(prompt: TssPrompt) -> Frame {
+    Frame::draw_with(&PAGE, &STATUS, |c| prompt.draw(c).unwrap())
 }
 
 fn working() -> Frame {
