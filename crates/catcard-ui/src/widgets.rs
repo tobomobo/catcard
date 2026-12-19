@@ -589,6 +589,42 @@ pub fn qr_text_fit(
     oled
 }
 
+/// Keep complete derivation steps at both ends of a long path. In
+/// particular the final address index must never look like a shorter one.
+fn path_parts(path: &str, cols: usize) -> [&str; 3] {
+    if path.len() <= cols {
+        return [path, "", ""];
+    }
+    // Paths are ASCII, with at most 12 bytes per step (slash included).
+    // Both displays have room for the last step in half a line.
+    let budget = cols.saturating_sub("/...".len());
+    let tail = path
+        .match_indices('/')
+        .find(|(i, _)| path.len() - i <= budget.div_ceil(2))
+        .map_or("", |(i, _)| &path[i..]);
+    let head = path
+        .rmatch_indices('/')
+        .find(|(i, _)| *i <= budget - tail.len())
+        .map_or("", |(i, _)| &path[..i]);
+    [head, "/...", tail]
+}
+
+pub(crate) fn draw_path<C: Canvas + ?Sized>(
+    c: &mut C,
+    face: &dyn Face,
+    y: usize,
+    path: &str,
+    ink: Level,
+) {
+    use crate::text::{draw_text_in, width_of};
+    let parts = path_parts(path, c.width() / face.advance(b'0').max(1));
+    let span: usize = parts.iter().map(|s| width_of(face, s)).sum();
+    let mut x = c.width().saturating_sub(span) / 2;
+    for part in parts {
+        x = draw_text_in(c, face, x, y, part, ink);
+    }
+}
+
 /// Rows a caption takes across the top of a QR screen: its line in the small face and a
 /// gap either side, or nothing for no caption. Take it off the height given to
 /// [`qr_text_fit`] when comparing arrangements for a screen that will have one.
@@ -625,9 +661,7 @@ pub fn qr_with_text<C: Canvas + ?Sized>(
     let rows = text.len().div_ceil(layout.blocks * BLOCK);
     canvas.fill_rect(0, 0, w, full_h, QR_SURROUND);
     if band > 0 {
-        let small = faces.1;
-        let x = centred(small, caption, w);
-        crate::text::draw_text_in(canvas, small, x, 2 * gap, caption, crate::theme::SECONDARY);
+        draw_path(canvas, faces.1, 2 * gap, caption, crate::theme::SECONDARY);
     }
     let side = (modules + 2 * layout.quiet) * layout.scale;
     let qr_x = layout.qr_x;
@@ -1005,6 +1039,62 @@ mod tests {
         );
         // And the symbol is still there, under it.
         assert!((band..240).any(|y| (0..320).any(|x| c.get(x, y) == INK)));
+    }
+
+    #[test]
+    fn path_labels_keep_whole_steps_and_the_final_index() {
+        let path = "m/84h/1h/2147483647h/2147483647/2147483647/10000001";
+        assert_eq!(
+            path_parts(path, 45).concat(),
+            "m/84h/1h/2147483647h/.../2147483647/10000001"
+        );
+        let longest = format!("m{}", "/2147483647h".repeat(12));
+        for cols in [32, 45] {
+            for path in [path, longest.as_str(), "m/84h/1h/0h/0/1"] {
+                let shown = path_parts(path, cols).concat();
+                assert!(shown.len() <= cols);
+                if path.len() <= cols {
+                    assert_eq!(shown, path);
+                } else {
+                    let (head, tail) = shown.split_once("/.../").unwrap();
+                    assert!(path.starts_with(&format!("{head}/")));
+                    assert!(path.ends_with(&format!("/{tail}")));
+                    assert!(tail.ends_with(path.rsplit('/').next().unwrap()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_paths_change_only_the_caption_and_keep_the_final_digit_visible() {
+        use crate::canvas::Inset;
+        let mut a = Gray320x240::new();
+        let mut b = Gray320x240::new();
+        let render = |fb: &mut Gray320x240, caption: &str| {
+            qr_with_text(
+                &mut Inset::new(fb, 16),
+                q1_faces(),
+                2,
+                29,
+                checker,
+                NATIVE,
+                caption,
+            )
+            .unwrap()
+        };
+        let short = render(&mut a, "m/84h/1h/0h/0/1");
+        let path = "m/84h/1h/2147483647h/2147483647/2147483647/10000001";
+        assert_eq!(render(&mut b, path), short);
+        let bottom = 16 + qr_caption_band(q1_faces().1, 2, path);
+        assert!((bottom..240).all(|y| (0..320).all(|x| a.get(x, y) == b.get(x, y))));
+        assert_eq!(
+            render(
+                &mut a,
+                "m/84h/1h/2147483647h/2147483647/2147483647/10000000"
+            ),
+            short
+        );
+        assert!((16..bottom).any(|y| (308..320).any(|x| a.get(x, y) != b.get(x, y))));
     }
 
     #[test]

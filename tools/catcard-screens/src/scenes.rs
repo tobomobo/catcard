@@ -430,6 +430,11 @@ pub const ALL: &[Scene] = &[
         render: || address("m/84'/1'/0'/0/0"),
     },
     Scene {
+        name: "address-qr-long",
+        about: "Custom path with a long address index",
+        render: || address("m/84h/1h/2147483647h/2147483647/2147483647/10000001"),
+    },
+    Scene {
         name: "note-title",
         about: "Typing a new note's title (notes.rs read_into)",
         render: note_title,
