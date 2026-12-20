@@ -201,8 +201,12 @@ is Q1. For the 128×64 OLED, use `cargo screens --locked -- out/mk4 --board mk4`
 and open `out/mk4/index.html`. Use the selector or arrow keys to switch
 examples. Choose `mk3` or `mk5` for the other boards.
 
-Use `--list` to see scene names. Repeat `--filter` to select matching
-names. For example, `cargo screens --locked -- --filter review --scale 2`
+Each Rust file under `tools/catcard-screens/src/mk/` contributes a group of
+OLED previews. Use `cargo screens --locked -- --board mk4 --list` to see the
+examples in this checkout. Mk3 skips the TSS prompts.
+
+Repeat `--filter` to select matching names. For example,
+`cargo screens --locked -- --filter review --scale 2`
 renders the Q1 review at twice its native size. The default scale is 1.
 
 The previews use the firmware's drawing functions and RGB565 palettes with fixed sample data.
@@ -211,7 +215,7 @@ host and does not read any wallet or device data.
 
 Run `cargo test --locked -p catcard-screens` to render every preview twice
 and decode each PNG back to panel pixels. This checks image generation. Check
-display timing, key handling and camera readability on a Q1.
+display timing, key handling and camera readability on the device.
 
 ## Help on the Q1
 

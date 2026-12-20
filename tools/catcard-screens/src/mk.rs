@@ -8,46 +8,38 @@ use catcard_ui::{
     widgets,
 };
 use std::fmt::Write as _;
+
 type Scene = (&'static str, &'static str, fn(Board) -> Fb);
-const ALL: &[Scene] = &[
-    ("home", "Main menu", |_| {
-        menu(
-            "Mstr [0F056E8C]",
-            &[
-                "Sign",
-                "Addresses",
-                "Utils",
-                "Derive",
-                "Settings",
-                "Help",
-                "Logout",
-            ],
-            0,
-        )
-    }),
-    ("settings", "Settings", settings),
-    ("address-qr", "Receiving address", |_| address()),
-];
+include!(concat!(env!("OUT_DIR"), "/groups.rs"));
+
+fn scenes(board: Board) -> impl Iterator<Item = &'static Scene> {
+    GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .filter(move |(name, _, _)| board != Board::Mk3 || !name.starts_with("tss-"))
+}
+
 fn frame(draw: impl FnOnce(&mut Fb)) -> Fb {
     let mut fb = Fb::new();
     draw(&mut fb);
     fb
 }
 
-fn menu(title: &str, items: &[&str], cursor: u32) -> Fb {
+type Row = fn(&str, u32) -> Line<'_>;
+
+fn label(item: &str, id: u32) -> Line<'_> {
+    Line::item(item, id).wrapped()
+}
+
+fn menu(title: &str, items: &[&str], cursor: u32, row: Row) -> Fb {
     let mut lines = vec![Line::title(title)];
-    lines.extend(
-        items
-            .iter()
-            .enumerate()
-            .map(|(i, s)| Line::item(s, i as u32).wrapped()),
-    );
+    lines.extend(items.iter().enumerate().map(|(i, s)| row(s, i as u32)));
     let mut view = ScrollView::build(&lines, 128, 64, FONTS);
     view.select(cursor);
     frame(|c| scroll::render(c, &view))
 }
 
-fn settings(board: Board) -> Fb {
+fn settings(board: Board, row: Row) -> Fb {
     let mut items = vec![
         "Login",
         "Passphrase",
@@ -69,7 +61,7 @@ fn settings(board: Board) -> Fb {
         items.retain(|&s| s != "Spending Policy" && s != "NFC Push Tx");
     }
     let cursor = items.iter().position(|&s| s == "Display units").unwrap();
-    menu("Settings", &items, cursor as u32)
+    menu("Settings", &items, cursor as u32, row)
 }
 
 fn address() -> Fb {
@@ -118,7 +110,7 @@ fn pixels(fb: &Fb) -> Vec<u16> {
 pub fn run(args: &Args) -> Result<()> {
     let mut options = String::new();
     let mut first = None;
-    for &(name, about, render) in ALL {
+    for &(name, about, render) in scenes(args.board) {
         if !args.filter.is_empty() && !args.filter.iter().any(|f| name.contains(f)) {
             continue;
         }
@@ -160,11 +152,14 @@ pub fn run(args: &Args) -> Result<()> {
 
 #[test]
 fn oled_scenes_round_trip_to_panel_pixels() {
-    let mut names = std::collections::HashSet::new();
-    for &(name, _, render) in ALL {
-        assert!(names.insert(name));
-        for board in [Board::Mk3, Board::Mk4, Board::Mk5] {
+    for board in [Board::Mk3, Board::Mk4, Board::Mk5] {
+        let mut names = std::collections::HashSet::new();
+        for &(name, _, render) in scenes(board) {
+            assert!(names.insert(name), "duplicate scene {name}");
             png::check::<128, 64>(name, &pixels(&render(board)), &pixels(&render(board)));
+        }
+        for name in ["home", "settings-labels", "address-qr"] {
+            assert!(names.contains(name), "missing scene {name}");
         }
     }
 }
