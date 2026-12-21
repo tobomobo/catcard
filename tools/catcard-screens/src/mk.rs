@@ -39,7 +39,7 @@ fn menu(title: &str, items: &[&str], cursor: u32, row: Row) -> Fb {
     frame(|c| scroll::render(c, &view))
 }
 
-fn settings(board: Board, row: Row) -> Fb {
+fn settings(board: Board, selected: &str, row: Row) -> Fb {
     let mut items = vec![
         "Login",
         "Passphrase",
@@ -60,7 +60,7 @@ fn settings(board: Board, row: Row) -> Fb {
     if board == Board::Mk3 {
         items.retain(|&s| s != "Spending Policy" && s != "NFC Push Tx");
     }
-    let cursor = items.iter().position(|&s| s == "Display units").unwrap();
+    let cursor = items.iter().position(|&s| s == selected).unwrap();
     menu("Settings", &items, cursor as u32, row)
 }
 

@@ -18,7 +18,7 @@ pub(super) const SCENES: &[Scene] = &[
         )
     }),
     ("settings-labels", "Settings without values", |board| {
-        settings(board, label)
+        settings(board, "Display units", label)
     }),
     ("address-qr", "Receiving address", |_| address()),
 ];
