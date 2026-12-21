@@ -357,7 +357,7 @@ pub struct VisualLine<'a> {
     pub aside: Option<&'a str>,
 }
 
-/// Spaces kept, at least, between a label and the value beside it.
+/// Default spacing between a label and the value beside it.
 const ASIDE_GAP: usize = 2;
 
 /// Most visual lines a document holds after wrapping. Enough for a 24-word seed with a
@@ -441,7 +441,13 @@ fn wrap_into<'a>(lines: &[Line<'a>], width: usize, fonts: &Fonts<'_>, out: &mut 
             // Label and value on one row where both fit with room between them; where
             // they do not, the value goes whole on the row under its label. Clipping it
             // to make the row work would cut an amount short.
-            let room = width_of(face, line.text) + ASIDE_GAP * face.advance(b' ');
+            // One clear cell keeps even 'Max fee No limit' at reading size on Mk.
+            let gap = if !fonts.colour && line.menu_item.is_some() {
+                1
+            } else {
+                ASIDE_GAP
+            };
+            let room = width_of(face, line.text) + gap * face.advance(b' ');
             if room + width_of(face, value) > avail {
                 // Each keeps the ink it would have had beside the other.
                 let menu = line.menu_item.is_some();
