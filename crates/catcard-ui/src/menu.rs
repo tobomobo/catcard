@@ -70,6 +70,7 @@ impl Default for Scroll {
 pub fn mk_setting<'a>(item: &'a str, id: u32, value: &'a str) -> crate::scroll::Line<'a> {
     let value = value.strip_prefix("Logout ").unwrap_or(value);
     let label = match item {
+        "Idle timeout" if value.len() > 3 => "Logout in",
         "Idle timeout" => "Auto logout",
         "Display units" => "Units",
         "Max network fee" => "Max fee",
@@ -79,7 +80,7 @@ pub fn mk_setting<'a>(item: &'a str, id: u32, value: &'a str) -> crate::scroll::
         _ => item,
     };
     let line = crate::scroll::Line::item(label, id).aside(value);
-    if label.len() + value.len() > 14 {
+    if label.len() + value.len() > 15 {
         line.small()
     } else {
         line
@@ -93,6 +94,8 @@ mod tests {
     fn oled_settings_keep_wide_values_on_the_selectable_row() {
         for (item, value) in [
             ("Idle timeout", "Logout 1440m"),
+            ("Idle timeout", "Logout 40320m"),
+            ("Idle timeout", "Logout off"),
             ("Display units", "mBTC"),
             ("Max network fee", "No limit"),
             ("SLIP-132 export", "Off"),
@@ -102,6 +105,7 @@ mod tests {
             let lines = crate::scroll::wrap(&[mk_setting(item, 42, value)], 128, &crate::mk::FONTS);
             assert_eq!(lines.len(), 1);
             assert_eq!(lines[0].menu_item, Some(42));
+            assert_eq!(lines[0].size, crate::scroll::Size::Body);
             assert_eq!(
                 lines[0].aside,
                 Some(value.strip_prefix("Logout ").unwrap_or(value))
