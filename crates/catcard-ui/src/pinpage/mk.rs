@@ -26,7 +26,7 @@ pub fn pin(
     let grid = layout.filter(|l| !l.is_plain());
     let width = if grid.is_some() { 76 } else { 128 };
     let max = *range.end();
-    let (w, h) = icons::dot_row_size(max, 1);
+    let (w, h) = icons::paw_trail_size(max, 1);
     let (mid, y) = if let Some(keys) = grid {
         // The matrix is mounted upside down. Walk it in printed order,
         // keeping the two action keys on either side of zero blank.
@@ -42,8 +42,13 @@ pub fn pin(
         } else {
             FONTS.small
         };
-        draw_text(c, face, centred(face, heading, width), 5, heading);
-        (if remaining.is_some() { 25 } else { 30 }, 50)
+        let (top, mid) = if remaining.is_some() {
+            (1, 25)
+        } else {
+            (5, 30)
+        };
+        draw_text(c, face, centred(face, heading, width), top, heading);
+        (mid, 50)
     } else {
         if remaining.is_some() {
             draw_text(c, FONTS.body, 2, 0, heading);
@@ -52,7 +57,7 @@ pub fn pin(
         }
         if layout.is_some() {
             center(c, 34, "Keys as printed", true);
-            (19, 57)
+            (22, 57)
         } else {
             (30, 49)
         }
@@ -70,16 +75,13 @@ pub fn pin(
         c.fill_rect(x, y, w + 4, 10, INK);
         draw_text_in(c, FONTS.small, x + 2, y + 2, text, PAPER);
     }
-    icons::draw_dot_row(
-        c,
-        typed,
-        max,
-        (width - w) / 2,
-        mid - h / 2,
-        1,
-        INK,
-        Some(INK),
-    );
+    let (x, top) = ((width - w) / 2, mid - h / 2);
+    icons::draw_paw_trail(c, typed, x, top, 1);
+    // A small mark for each place still to fill.
+    for i in typed..max {
+        let cx = x + i * (w - icons::paw_trail_size(1, 1).0) / (max - 1).max(1) + 4;
+        c.fill_rect(cx - 1, mid - 1, 2, 2, INK);
+    }
     if typed < *range.start() {
         let mut hint = heapless::String::<24>::new();
         let _ = write!(hint, "{} to {max} digits", range.start());
@@ -185,12 +187,41 @@ mod tests {
         pin(&mut fb, "PIN suffix", 2, 2..=6, None, Some(&Layout::PLAIN));
         let mut plain = Mono128x64::new();
         center(&mut plain, 34, "Keys as printed", true);
-        for y in 30..56 {
+        for y in 31..56 {
             for x in 0..128 {
                 assert_eq!(fb.get(x, y), plain.get(x, y));
             }
         }
         pin(&mut fb, "PIN suffix", 2, 2..=6, None, None);
-        assert!((35..45).all(|y| (0..128).all(|x| !fb.get(x, y))));
+        assert!((39..45).all(|y| (0..128).all(|x| !fb.get(x, y))));
+    }
+
+    #[test]
+    fn every_digit_adds_a_paw_clear_of_the_text_around_it() {
+        let scrambled = Layout::shuffled(|_| Ok::<_, ()>(0)).unwrap();
+        for layout in [None, Some(&Layout::PLAIN), Some(&scrambled)] {
+            for left in [None, Some(12), Some(1)] {
+                let at = |typed| {
+                    let mut fb = Mono128x64::new();
+                    pin(&mut fb, "PIN prefix", typed, 2..=6, left, layout);
+                    fb
+                };
+                let lit = |fb: &Mono128x64| {
+                    (0..64)
+                        .flat_map(|y| (0..128).map(move |x| (x, y)))
+                        .filter(|&(x, y)| fb.get(x, y))
+                        .count()
+                };
+                let paw: usize = icons::PAW
+                    .pixels
+                    .iter()
+                    .map(|b| b.count_ones() as usize)
+                    .sum();
+                for typed in 2..6 {
+                    // The mark goes and a whole print lands: nothing hides under text.
+                    assert_eq!(lit(&at(typed + 1)) + 4, lit(&at(typed)) + paw);
+                }
+            }
+        }
     }
 }

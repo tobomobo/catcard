@@ -363,30 +363,23 @@ fn screen_field(
     display::draw_with(panel, &catcard_ui::theme::LIST, |c| {
         c.clear();
         title(c, 2, heading);
-        // A dot per digit instead of a `*`, and a small dot for each place still to fill.
-        // The row is placed for the longest part a PIN can have and filled from its left,
-        // so each digit fills the next place and nothing already drawn moves -- not a
-        // row that re-centres itself on every key. One dot per digit, so it gives away
-        // exactly what the stars did -- how many -- and nothing about which.
-        use catcard_ui::icons::{dot_row_size, draw_dot_row};
+        // A paw print per digit instead of a `*`. The trail is placed for the longest part
+        // a PIN can have and filled from its left, so each digit adds a print ahead of the
+        // last and nothing already drawn moves: a cat walking in, not a row that re-centres
+        // itself on every key. One print per digit, so it gives away exactly what the stars
+        // did -- how many -- and nothing about which.
+        use catcard_ui::icons::{draw_paw_trail, paw_trail_size};
         let scale = (c.height() / DESIGN_ROWS).max(1);
-        let (row_w, row_h) = dot_row_size(MAX_PART_LEN, scale);
-        let x = c.width().saturating_sub(row_w) / 2;
-        // A scrambled row needs its legend under the dots, so everything below moves
-        // down a little to make room. The rows are where the middle of the old, taller
-        // trail was.
-        let scrambled = layout.is_some();
-        let (mid_y, hint_y) = if scrambled { (26, 50) } else { (30, 46) };
-        let y = at(c, mid_y).saturating_sub(row_h / 2);
-        let ink = catcard_ui::canvas::INK;
-        draw_dot_row(c, buf.len(), MAX_PART_LEN, x, y, scale, ink, Some(ink));
-        let hint_y = if let Some(layout) = layout {
+        let (trail_w, _) = paw_trail_size(MAX_PART_LEN, scale);
+        let x = c.width().saturating_sub(trail_w) / 2;
+        let (trail_y, hint_y) = if let Some(layout) = layout {
             // The settings test uses the same mapping display as unlock.
             catcard_ui::pinpage::key_bar(c, &display::LAYOUT, layout);
-            38
+            (18, 38)
         } else {
-            hint_y
+            (22, 46)
         };
+        draw_paw_trail(c, buf.len(), x, at(c, trail_y), scale);
         if buf.len() < MIN_PART_LEN {
             small(c, hint_y, "2 to 6 digits");
         } else {
