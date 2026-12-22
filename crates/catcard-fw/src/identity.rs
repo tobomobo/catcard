@@ -98,8 +98,7 @@ fn bag_text(bag: &[u8; 32]) -> Text {
 
 /// About → (page 3) View Identity.
 ///
-/// A document rather than an info screen: the mono panels show six rows and there are
-/// more lines than that, and a page that clips is a page that hides.
+/// Wrap the identifiers at the reading size and scroll through the full list.
 pub(crate) fn view_identity(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<'_>) {
     const HEAD: &str = "Identity";
     let mut rows: heapless::Vec<Text, 14> = heapless::Vec::new();
@@ -240,10 +239,17 @@ pub(crate) fn view_identity(gate: &Callgate, login: &mut catcard_pin::Login, ui:
 
     let mut lines: heapless::Vec<DLine<'_>, 16> = heapless::Vec::new();
     let _ = lines.push(DLine::title(HEAD));
-    for r in rows.iter() {
-        let _ = lines.push(DLine::body(r).small().wrapped());
+    for text in rows
+        .iter()
+        .map(|r| r.as_str())
+        .chain(["STM32 UID: previous page"])
+    {
+        #[cfg(not(feature = "board-q1"))]
+        let row = DLine::reading(text);
+        #[cfg(feature = "board-q1")]
+        let row = DLine::body(text).small().wrapped();
+        let _ = lines.push(row);
     }
-    let _ = lines.push(DLine::body("STM32 UID: previous page").small());
     let _ = menu::show_doc(ui, &lines, false, false);
 }
 

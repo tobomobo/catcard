@@ -40,6 +40,8 @@ pub enum Align {
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Style {
     Normal,
+    /// A wrapped paragraph shown in whole rows.
+    Reading,
     /// Draw the ragged right-margin marker when a [`Scramble`] is set.
     Secret,
     /// Emphasise the warning on colour screens. Keep the warning in words too.
@@ -245,6 +247,15 @@ impl<'a> Line<'a> {
     pub const fn wrapped(mut self) -> Self {
         self.wrap = true;
         self
+    }
+
+    /// Body text for documents shown in whole rows. See [`ScrollView::read_step`].
+    pub const fn reading(text: &'a str) -> Self {
+        Self {
+            style: Style::Reading,
+            wrap: true,
+            ..Self::body(text)
+        }
     }
 
     /// Mark this line secret, so the view draws its ragged right-margin marker.
@@ -479,6 +490,14 @@ impl<'a> ScrollView<'a> {
             wrap_cursor: false,
             whole: true,
         };
+        // The Mk title and body have the same height. Reserve the four spare
+        // OLED pixels so scrolling back from the end also lands on a whole row.
+        if !fonts.colour && src.iter().any(|line| line.style == Style::Reading) {
+            let step = v.line_step();
+            if step > 0 && height >= step {
+                v.height -= height % step;
+            }
+        }
         v.whole = wrap_into(src, width, &v.fonts, &mut v.lines);
         v.cursor = v.lines.iter().position(|l| l.menu_item.is_some());
         v.ensure_cursor_visible();
@@ -543,6 +562,17 @@ impl<'a> ScrollView<'a> {
     /// One body line: the natural scroll step for a reading screen.
     pub fn line_step(&self) -> usize {
         self.fonts.body.line_height() + self.fonts.gap
+    }
+
+    /// One press on a reading screen. [`Line::reading`] pages move three of their four
+    /// rows, keeping the last one in view. Other documents move a line at a time.
+    pub fn read_step(&self) -> usize {
+        let line = self.line_step();
+        if self.lines.iter().any(|l| l.style == Style::Reading) {
+            self.height.saturating_sub(line).max(line)
+        } else {
+            line
+        }
     }
 
     /// Scroll the window by `step` pixels, clamped to the document.
@@ -1495,6 +1525,36 @@ mod tests {
         let v = ScrollView::build(&src, 320, 240, fonts());
         assert!(!v.is_menu());
         assert_eq!(v.selected(), None);
+    }
+
+    #[test]
+    fn mk_reading_reaches_every_row_in_both_directions() {
+        let mut doc = [Line::reading("Reading"); MAX_LINES];
+        doc[0] = Line::title("Help");
+        let mut view = ScrollView::build(&doc, MONO_W, MONO_H, crate::mk::FONTS);
+        assert!(view.whole());
+        let step = view.line_step();
+        assert_eq!(view.height, 4 * step);
+        // Three rows a press, so one of the four on screen is always carried over.
+        assert_eq!(view.read_step(), 3 * step);
+        for down in [true, false] {
+            for _ in 0..(MAX_LINES - 4) / 3 {
+                let before = view.off();
+                view.scroll(down, view.read_step());
+                assert_eq!(view.off().abs_diff(before), 3 * step);
+            }
+            assert_eq!(view.off(), if down { view.max_off() } else { 0 });
+        }
+        // The end is rarely a whole page away. It still lands on a full row.
+        let mut view = ScrollView::build(&doc[..9], MONO_W, MONO_H, crate::mk::FONTS);
+        for rows in [3, 5, 5] {
+            view.scroll(true, view.read_step());
+            assert_eq!(view.off(), rows * step);
+        }
+        assert!(view.at_end());
+        let plain = ScrollView::build(&[Line::body("Note")], MONO_W, MONO_H, crate::mk::FONTS);
+        assert_eq!(plain.height, MONO_H);
+        assert_eq!(plain.read_step(), plain.line_step());
     }
 
     #[test]

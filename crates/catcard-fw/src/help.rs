@@ -2,7 +2,7 @@
 //!
 //! Stock puts a `Help` row on its top menus for the boards without a keyboard. The mono
 //! boards here keep that: a `Help` row on the main, Settings and Utils menus, opening the
-//! three documents below that exist on every board.
+//! shorter documents in `help/mk.rs`.
 //!
 //! **The Q1 has no Help row.** Help there is the strip along the foot of every screen that
 //! has some (`catcard_ui::helpstrip`): `TAB` then ENTER, or `?`, opens the document for the
@@ -24,7 +24,7 @@ use catcard_ui::scroll::Line as DLine;
 use crate::menu;
 use crate::ui::Ui;
 
-/// A help document: its title line, then one small wrapped line per row it explains.
+/// A help document: its title line, then one wrapped line per row it explains.
 pub(crate) type Doc = &'static [DLine<'static>];
 
 /// The help a screen's strip opens. A document on the Q1; nothing on the boards whose
@@ -34,7 +34,13 @@ pub(crate) type Topic = Doc;
 #[cfg(not(feature = "board-q1"))]
 pub(crate) type Topic = ();
 
+#[cfg(not(feature = "board-q1"))]
+mod mk;
+#[cfg(not(feature = "board-q1"))]
+use mk::{MAIN_DOC, SETTINGS_DOC, UTILS_DOC};
+
 /// A document from a title and its lines.
+#[cfg(feature = "board-q1")]
 macro_rules! doc {
     ($head:literal, [$($line:literal),* $(,)?]) => {
         &[DLine::title($head), $(DLine::body($line).small().wrapped()),*]
@@ -71,10 +77,11 @@ pub(crate) fn show(ui: &mut Ui<'_>, doc: Doc) {
 }
 
 // ---------------------------------------------------------------------------------------
-// The three every board has: the mono boards' Help rows open these.
+// The Q1 strip has room for longer explanations than the OLED Help rows.
 // ---------------------------------------------------------------------------------------
 
 /// The main menu: what each cell is for.
+#[cfg(feature = "board-q1")]
 const MAIN_DOC: Doc = doc!(
     "Help",
     [
@@ -91,6 +98,7 @@ const MAIN_DOC: Doc = doc!(
 );
 
 /// Settings: what each row changes, and which ones bite.
+#[cfg(feature = "board-q1")]
 const SETTINGS_DOC: Doc = doc!(
     "Settings help",
     [
@@ -108,6 +116,7 @@ const SETTINGS_DOC: Doc = doc!(
 );
 
 /// Utils: the tool drawer.
+#[cfg(feature = "board-q1")]
 const UTILS_DOC: Doc = doc!(
     "Utils help",
     [

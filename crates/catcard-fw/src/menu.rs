@@ -12045,7 +12045,7 @@ impl<'a> DocScreen<'a> {
                     if menu {
                         v.move_cursor(false);
                     } else {
-                        v.scroll(false, v.line_step());
+                        v.scroll(false, v.read_step());
                     }
                 });
                 DocFlow::Redraw
@@ -12056,7 +12056,7 @@ impl<'a> DocScreen<'a> {
                     if menu {
                         v.move_cursor(true);
                     } else {
-                        v.scroll(true, v.line_step());
+                        v.scroll(true, v.read_step());
                     }
                 });
                 DocFlow::Redraw
